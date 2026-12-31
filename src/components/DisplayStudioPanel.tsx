@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { Download, Grid3X3, Radio, RotateCcw, RotateCw, Save, Upload, Zap } from 'lucide-react';
+import { Download, Grid3X3, Radio, RotateCw, Save, Upload } from 'lucide-react';
 import type { Profile, ScreenConfig, ScreenTemplateId, TelemetrySnapshot } from '../types';
 import { ACCENT_SWATCHES } from '../data/presets';
 import { ScreenCanvas } from './ScreenCanvas';
@@ -10,13 +10,9 @@ interface DisplayStudioPanelProps {
   profile: Profile;
   telemetry: TelemetrySnapshot;
   onUpdateScreen: (patch: Partial<ScreenConfig>) => void;
-  onFlashScreen: () => void;
+  onToggleStream: () => void;
   onSavePermanentScreen: () => void;
-  onRestoreNativeScreen: () => void;
-  screenHold: boolean;
   liveStreaming: boolean;
-  onToggleLiveStream: () => void;
-  connected: boolean;
   isHighSpeed: boolean;
   flashProgress: number | null;
   screenCanvasRef: React.MutableRefObject<HTMLCanvasElement | null>;
@@ -35,13 +31,9 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
   profile,
   telemetry,
   onUpdateScreen,
-  onFlashScreen,
+  onToggleStream,
   onSavePermanentScreen,
-  onRestoreNativeScreen,
-  screenHold,
   liveStreaming,
-  onToggleLiveStream,
-  connected,
   isHighSpeed,
   flashProgress,
   screenCanvasRef,
@@ -274,94 +266,75 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
       </div>
 
       {/* Actions */}
-      <div className="space-y-2.5 border-t border-[var(--border)] pt-5">
-        <div className="flex flex-wrap gap-2">
+      <div className="space-y-3 border-t border-[var(--border)] pt-5">
+        <div className="flex flex-wrap gap-2.5">
           <button
             type="button"
             disabled={flashProgress !== null}
-            onClick={onFlashScreen}
-            title="Sends this exact 160×80 frame to the O3C and automatically refreshes it every 450ms so the hardware watchdog never clears it"
-            className="relative flex flex-1 min-w-[150px] items-center justify-center gap-2 overflow-hidden rounded-lg bg-[var(--accent)] px-4 py-2.5 text-[13px] font-semibold text-white hover:bg-[var(--accent-hover)] transition-colors"
+            onClick={onToggleStream}
+            title="Stream this 160×80 frame live to your O3C over USB-C (auto-refreshes past the ~1s watchdog). Click again to stop and restore the native screen."
+            className={`relative flex flex-1 min-w-[170px] items-center justify-center gap-2 overflow-hidden rounded-lg px-4 py-2.5 text-[13px] font-semibold transition-colors disabled:opacity-90 ${
+              liveStreaming
+                ? 'border border-emerald-500 bg-emerald-500/15 text-emerald-500 hover:bg-emerald-500/20'
+                : 'bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)]'
+            }`}
           >
             {flashProgress !== null && (
-              <span className="absolute inset-y-0 left-0 bg-black/20" style={{ width: `${flashProgress}%` }} />
+              <span className="absolute inset-y-0 left-0 bg-black/20 transition-all duration-100" style={{ width: `${flashProgress}%` }} />
             )}
-            <Zap className="relative h-4 w-4" />
+            <Radio className={`relative h-4 w-4 ${liveStreaming ? 'animate-pulse' : ''}`} />
             <span className="relative flex items-center gap-1.5">
               {flashProgress !== null ? (
-                `Flashing… ${flashProgress}%`
-              ) : screenHold ? (
+                `Starting… ${flashProgress}%`
+              ) : liveStreaming ? (
                 <>
-                  <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
-                  Holding on O3C
+                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                  Stop Stream
                 </>
               ) : (
-                'Flash Screen'
+                'Stream to O3C'
               )}
             </span>
           </button>
 
           <button
             type="button"
-            disabled={!connected}
-            onClick={onToggleLiveStream}
-            title="Continuously stream animated templates (Bongo Cat, Stats HUD, etc.) at ~11 FPS to your O3C screen"
-            className={`flex items-center gap-1.5 rounded-lg border px-3 py-2.5 font-mono text-[11px] font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
-              liveStreaming
-                ? 'border-emerald-500 bg-emerald-500/15 text-emerald-500'
-                : 'border-[var(--border-strong)] bg-[var(--bg-chip)] text-[var(--text-primary)] hover:border-[var(--accent)]'
-            }`}
-          >
-            <Radio className={`h-3.5 w-3.5 ${liveStreaming ? 'animate-pulse' : ''}`} />
-            <span>{liveStreaming ? 'Stop Stream' : 'Live Stream'}</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={!connected}
             onClick={onSavePermanentScreen}
-            title="Save native layout (Gamer Tag, accent color, Bongo Cat / Pressure Bars / Clock) permanently to O3C flash (stays even unplugged)"
-            className="flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] px-3 py-2.5 font-mono text-[11px] font-semibold text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            title="Save native layout (Gamer Tag, accent color, Bongo Cat / Pressure Bars / Clock) permanently into O3C flash (stays even unplugged)"
+            className="flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] px-4 py-2.5 font-mono text-[11.5px] font-semibold text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors"
           >
             <Save className="h-3.5 w-3.5" />
-            <span>Save Permanent</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={!connected}
-            onClick={onRestoreNativeScreen}
-            title="Stop hold/stream and restore the onboard O3C screen (0x3E exit)"
-            className="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-3 py-2.5 font-mono text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>Native</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleExportPng}
-            className="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-chip)] px-3 py-2.5 font-mono text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>PNG</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleExportBin}
-            className="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-chip)] px-3 py-2.5 font-mono text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>.bin</span>
+            <span>Save to Flash</span>
           </button>
         </div>
-        <p className="text-[11px] text-[var(--text-muted)]">
-          <strong className="text-[var(--text-secondary)]">Flash Screen</strong> auto-refreshes so the O3C&apos;s ~1s streaming watchdog never clears your custom image while connected. <strong className="text-[var(--text-secondary)]">Save Permanent</strong> writes native widgets (Bongo Cat, Pressure Bars, Clock, Gamer Tag) straight into O3C flash so they stay even when unplugged.
-        </p>
-        {connected && !isHighSpeed && (
+
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <p className="flex-1 min-w-[220px] text-[11px] text-[var(--text-muted)]">
+            <strong className="text-[var(--text-secondary)]">Stream to O3C</strong> pushes live frames &amp; custom images while connected. <strong className="text-[var(--text-secondary)]">Save to Flash</strong> writes native widgets permanently so they stay unplugged.
+          </p>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleExportPng}
+              className="flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-chip)] px-2.5 py-1 font-mono text-[10.5px] font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition-colors"
+            >
+              <Download className="h-3 w-3" />
+              <span>PNG</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportBin}
+              className="flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-chip)] px-2.5 py-1 font-mono text-[10.5px] font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition-colors"
+            >
+              <Download className="h-3 w-3" />
+              <span>.bin</span>
+            </button>
+          </div>
+        </div>
+
+        {!isHighSpeed && (
           <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-[var(--text-primary)]">
-            USB is in <strong>1000Hz (64B)</strong> mode after factory reset. Switch USB speed back to <strong>8000Hz</strong> in the O3C menu for fast 12+ FPS Live Stream — or click <strong>Save Permanent</strong> for smooth 60 FPS native widgets!
+            USB is in <strong>1000Hz (64B)</strong> mode after factory reset. Switch USB speed back to <strong>8000Hz</strong> in the O3C menu for fast 12+ FPS streaming — or click <strong>Save to Flash</strong> for smooth 60 FPS native widgets!
           </div>
         )}
       </div>

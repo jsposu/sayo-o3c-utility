@@ -1,14 +1,10 @@
 import React from 'react';
-import { Save, Zap } from 'lucide-react';
 import type { Profile, RgbConfig, RgbMode } from '../types';
 import { ACCENT_SWATCHES } from '../data/presets';
 
 interface RgbPanelProps {
   profile: Profile;
   onUpdateRgb: (patch: Partial<RgbConfig>) => void;
-  onSaveRgb: () => void;
-  connected: boolean;
-  saving: boolean;
 }
 
 const MODES: Array<{ id: RgbMode; label: string }> = [
@@ -22,26 +18,16 @@ const MODES: Array<{ id: RgbMode; label: string }> = [
 export const RgbPanel: React.FC<RgbPanelProps> = ({
   profile,
   onUpdateRgb,
-  onSaveRgb,
-  connected,
-  saving,
 }) => {
   const { rgb } = profile;
 
   return (
     <div className="studio-card rounded-2xl p-6 space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-[19px] font-semibold tracking-tight">RGB Lighting</h2>
-            <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-emerald-500">
-              LIVE HW
-            </span>
-          </div>
-          <p className="mt-0.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
-            UNDER-KEYCAP BACKLIGHT K1 · K2 · K3 (CMD 0x11)
-          </p>
-        </div>
+      <div>
+        <h2 className="text-[19px] font-semibold tracking-tight">RGB Lighting</h2>
+        <p className="mt-0.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+          UNDER-KEYCAP BACKLIGHT K1 · K2 · K3 (CMD 0x11)
+        </p>
       </div>
 
       {/* Mode chips */}
@@ -137,20 +123,11 @@ export const RgbPanel: React.FC<RgbPanelProps> = ({
         </div>
       </div>
 
-      {/* Save RGB to Flash */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-5">
-        <p className="text-[11.5px] text-[var(--text-muted)] max-w-[260px]">
-          Changes preview live on your O3C LEDs. Click Save to persist in flash.
+      {/* Live preview note (saves via persistent floating Save to O3C bar) */}
+      <div className="border-t border-[var(--border)] pt-4">
+        <p className="text-[11.5px] text-[var(--text-muted)]">
+          Changes preview live on your O3C LEDs. Use <strong className="text-[var(--text-secondary)]">Save to O3C</strong> below to persist to flash.
         </p>
-        <button
-          type="button"
-          disabled={saving}
-          onClick={onSaveRgb}
-          className="flex items-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2.5 font-mono text-[12px] font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 transition-colors"
-        >
-          {saving ? <Zap className="h-3.5 w-3.5 animate-pulse" /> : <Save className="h-3.5 w-3.5" />}
-          <span>{saving ? 'Saving…' : 'Save RGB to O3C'}</span>
-        </button>
       </div>
     </div>
   );

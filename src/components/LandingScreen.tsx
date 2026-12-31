@@ -15,8 +15,6 @@ interface LandingScreenProps {
   customPhotoUrl: string | null;
 }
 
-const UDEV_RULE = 'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="8089", TAG+="uaccess"';
-
 export const LandingScreen: React.FC<LandingScreenProps> = ({
   theme,
   profile,
@@ -32,7 +30,6 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
     typeof navigator !== 'undefined' && /win/i.test(navigator.userAgent) ? 'windows' : 'linux'
   );
   const [copiedCmd, setCopiedCmd] = useState(false);
-  const [copiedRule, setCopiedRule] = useState(false);
 
   // Auto-open Linux tab if a udev permission error occurred
   useEffect(() => {
@@ -41,16 +38,11 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
 
   const imgSrc = customPhotoUrl || `${import.meta.env.BASE_URL}assets/sayo-o3c-black.png`;
 
-  const copyText = async (text: string, which: 'cmd' | 'rule') => {
+  const copyCmd = async () => {
     try {
-      await navigator.clipboard.writeText(text);
-      if (which === 'cmd') {
-        setCopiedCmd(true);
-        setTimeout(() => setCopiedCmd(false), 1800);
-      } else {
-        setCopiedRule(true);
-        setTimeout(() => setCopiedRule(false), 1800);
-      }
+      await navigator.clipboard.writeText(LINUX_UDEV_CMD);
+      setCopiedCmd(true);
+      setTimeout(() => setCopiedCmd(false), 1800);
     } catch {
       // ignore
     }
@@ -102,7 +94,7 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
           <div>
             <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--bg-card)] px-3 py-1 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-secondary)]">
               <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
-              WebHID API v2 · 8000 Hz · VID 0x8089
+              WebHID API v2 · 1000 / 8000 Hz · VID 0x8089
             </div>
             <h1 className="font-mono text-[38px] font-bold leading-[1.06] tracking-tight text-[var(--text-primary)] sm:text-[46px]">
               <span>SayoDevice O3C</span>{' '}
@@ -187,26 +179,12 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
                   <code className="font-mono text-[11px] text-[var(--text-primary)]">/etc/udev/rules.d/70-sayodevice.rules</code> so your user can access <code className="font-mono text-[11px]">/dev/hidraw*</code>:
                 </p>
 
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg-card-subtle)] px-3 py-2">
-                  <code className="font-mono text-[10.5px] text-[var(--text-primary)] break-all">
-                    {UDEV_RULE}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => copyText(UDEV_RULE, 'rule')}
-                    className="shrink-0 flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-card)] px-2 py-1 font-mono text-[10px] hover:border-[var(--accent)]"
-                  >
-                    {copiedRule ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
-                    <span>{copiedRule ? 'Copied' : 'Copy'}</span>
-                  </button>
-                </div>
-
                 <div>
                   <div className="mb-1 flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
                     <span>One-line terminal command</span>
                     <button
                       type="button"
-                      onClick={() => copyText(LINUX_UDEV_CMD, 'cmd')}
+                      onClick={copyCmd}
                       className="flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--accent)]"
                     >
                       {copiedCmd ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}

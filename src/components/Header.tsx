@@ -1,27 +1,22 @@
 import React, { useState } from 'react';
-import { Check, ChevronDown, Copy, Moon, PlugZap, Sun, Terminal, Unplug, Usb } from 'lucide-react';
+import { ChevronDown, Moon, Sun, Terminal, Unplug, Usb } from 'lucide-react';
 import type { PacketLogEntry, Profile, TabId, ThemeMode } from '../types';
-import { isWebHidSupported, LINUX_UDEV_CMD } from '../hid/sayoProtocol';
 
 interface HeaderProps {
   theme: ThemeMode;
   onToggleTheme: () => void;
   minimal?: boolean;
-  onGoHome?: () => void;
   activeTab: TabId;
   onSelectTab: (tab: TabId) => void;
   profiles: Profile[];
   activeProfileId: string;
   onSelectProfile: (id: string) => void;
-  connected: boolean;
   deviceName: string | null;
   firmwareHex: string | null;
   pollingRate: number;
-  onConnect: () => void;
   onDisconnect: () => void;
   packetLog: PacketLogEntry[];
   onClearLog: () => void;
-  udevHintVisible: boolean;
 }
 
 const TABS: Array<{ id: TabId; label: string }> = [
@@ -35,52 +30,36 @@ export const Header: React.FC<HeaderProps> = ({
   theme,
   onToggleTheme,
   minimal = false,
-  onGoHome,
   activeTab,
   onSelectTab,
   profiles,
   activeProfileId,
   onSelectProfile,
-  connected,
   deviceName,
   firmwareHex,
   pollingRate,
-  onConnect,
   onDisconnect,
   packetLog,
   onClearLog,
-  udevHintVisible,
 }) => {
   const [popoverOpen, setPopoverOpen] = useState(false);
-  const [copiedUdev, setCopiedUdev] = useState(false);
-  const hidSupported = isWebHidSupported();
 
-  const handleCopyUdev = async () => {
-    try {
-      await navigator.clipboard.writeText(LINUX_UDEV_CMD);
-      setCopiedUdev(true);
-      setTimeout(() => setCopiedUdev(false), 1800);
-    } catch {
-      setCopiedUdev(false);
-    }
-  };
+  const transportDesc =
+    pollingRate === 8000
+      ? 'WebHID API v2 · VID 0x8089 · 0xFF12 (Report 0x22)'
+      : 'WebHID API v2 · VID 0x8089 · 0xFF11 (Report 0x21)';
 
   return (
     <header className="w-full">
       <div className="studio-header-wrap mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-5 py-4 lg:px-7">
         {/* Brand */}
         <div className="flex items-center gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={onGoHome}
-            title={minimal ? 'SayoDevice O3C Studio' : 'Back to start screen'}
-            className="flex items-baseline gap-0 font-mono text-[19px] font-bold tracking-[0.06em] hover:opacity-80 transition-opacity"
-          >
+          <div className="flex items-baseline gap-0 font-mono text-[19px] font-bold tracking-[0.06em] select-none">
             <span>SAYO</span>
             <span className="mx-1.5 opacity-45 font-light">//</span>
             <span>O3C</span>
             <span className="ml-1 inline-block h-2 w-2 rounded-full bg-[var(--accent)] align-top -translate-y-2.5" />
-          </button>
+          </div>
 
           {/* Profile selector */}
           {!minimal && (
@@ -129,7 +108,7 @@ export const Header: React.FC<HeaderProps> = ({
           </nav>
         )}
 
-        {/* Right status + WebHID + theme toggle */}
+        {/* Right status + theme toggle */}
         <div className="relative flex items-center gap-2 shrink-0">
           {!minimal && (
             <button
@@ -138,11 +117,7 @@ export const Header: React.FC<HeaderProps> = ({
               className="flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-3 py-1.5 font-mono text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
               title="USB-C / WebHID status"
             >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  connected ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.65)]' : 'bg-amber-500'
-                }`}
-              />
+              <span className="h-2 w-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.65)]" />
               <span>{pollingRate}Hz · USB-C</span>
               <Usb className="h-3.5 w-3.5 text-[var(--text-muted)]" />
             </button>
@@ -170,22 +145,18 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
 
           {/* WebHID connection & packet log popover */}
-          {popoverOpen && (
+          {!minimal && popoverOpen && (
             <div className="absolute right-0 top-12 z-50 w-[360px] rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-4 shadow-2xl">
               <div className="flex items-start justify-between gap-2 pb-3 border-b border-[var(--border)]">
                 <div>
                   <div className="flex items-center gap-2">
-                    <span
-                      className={`h-2 w-2 rounded-full ${connected ? 'bg-emerald-500' : 'bg-amber-500'}`}
-                    />
+                    <span className="h-2 w-2 rounded-full bg-emerald-500" />
                     <span className="font-mono text-[12px] font-semibold">
                       {`${deviceName || 'O3C'}${firmwareHex ? ` · FW ${firmwareHex}` : ''}`}
                     </span>
                   </div>
                   <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                    {hidSupported
-                      ? 'WebHID API v2 (VID 0x8089 · Report 0x22 · 0xFF12).'
-                      : 'WebHID unavailable. Use Chrome, Edge, Brave, or Opera for USB.'}
+                    {transportDesc}
                   </p>
                 </div>
                 <button
@@ -198,52 +169,18 @@ export const Header: React.FC<HeaderProps> = ({
               </div>
 
               <div className="mt-3 flex gap-2">
-                {!connected ? (
-                  <button
-                    type="button"
-                    disabled={!hidSupported}
-                    onClick={onConnect}
-                    className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-3 py-2 text-[12px] font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
-                  >
-                    <PlugZap className="h-3.5 w-3.5" />
-                    <span>Connect SayoDevice</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={onDisconnect}
-                    className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-chip)] px-3 py-2 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-chip-hover)] transition-colors"
-                  >
-                    <Unplug className="h-3.5 w-3.5" />
-                    <span>Disconnect</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPopoverOpen(false);
+                    onDisconnect();
+                  }}
+                  className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-chip)] px-3 py-2 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-chip-hover)] transition-colors"
+                >
+                  <Unplug className="h-3.5 w-3.5" />
+                  <span>Disconnect</span>
+                </button>
               </div>
-
-              {/* Linux udev permissions helper when Failed to open occurs */}
-              {udevHintVisible && !connected && (
-                <div className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">
-                      Linux udev Permissions Fix
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleCopyUdev}
-                      className="flex items-center gap-1 rounded border border-amber-500/40 bg-[var(--bg-card)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--text-primary)] hover:border-amber-500"
-                    >
-                      {copiedUdev ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
-                      <span>{copiedUdev ? 'Copied' : 'Copy'}</span>
-                    </button>
-                  </div>
-                  <code className="mt-2 block break-all rounded bg-black/15 p-2 font-mono text-[9.5px] leading-relaxed text-[var(--text-primary)]">
-                    {LINUX_UDEV_CMD}
-                  </code>
-                  <p className="mt-1.5 text-[10.5px] text-[var(--text-secondary)]">
-                    Run in terminal, then unplug &amp; replug your SayoDevice O3C.
-                  </p>
-                </div>
-              )}
 
               <div className="mt-3">
                 <div className="mb-1.5 flex items-center justify-between">
@@ -263,7 +200,7 @@ export const Header: React.FC<HeaderProps> = ({
                 <div className="max-h-36 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--bg-card-subtle)] p-2 font-mono text-[10px] leading-relaxed">
                   {packetLog.length === 0 ? (
                     <p className="text-[var(--text-muted)]">
-                      No packets yet. Click &quot;Save to O3C&quot; or &quot;Flash Screen&quot;.
+                      No packets yet. Click &quot;Save to O3C&quot; or &quot;Stream to O3C&quot;.
                     </p>
                   ) : (
                     packetLog.slice(0, 12).map((entry) => (

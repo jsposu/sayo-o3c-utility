@@ -18,7 +18,6 @@ interface DeviceStageProps {
   onResetCustomPhoto: () => void;
   onResetCounters: () => void;
   screenCanvasRef: React.MutableRefObject<HTMLCanvasElement | null>;
-  hardwareConnected: boolean;
   tareEnabled: boolean;
   onToggleTare: () => void;
   hasRestOffset: boolean;
@@ -53,7 +52,6 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
   onResetCustomPhoto,
   onResetCounters,
   screenCanvasRef,
-  hardwareConnected,
   tareEnabled,
   onToggleTare,
   hasRestOffset,
@@ -460,39 +458,27 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 pt-2 text-[11px] text-[var(--text-muted)] font-mono">
           <div className="flex flex-wrap items-center gap-2.5">
-            {hardwareConnected ? (
-              <span className="flex items-center gap-1.5 text-emerald-500 font-semibold">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                LIVE HALL SENSOR (0x15)
-              </span>
-            ) : (
-              <span>
-                Live test: press{' '}
-                <strong className="text-[var(--text-secondary)]">
-                  {profile.keys.K1.label} · {profile.keys.K2.label} · {profile.keys.K3.label}
-                </strong>{' '}
-                or drag the bars
-              </span>
-            )}
-            {hardwareConnected && (
-              <button
-                type="button"
-                onClick={onToggleTare}
-                title="Subtract resting offset visually (does NOT modify device calibration). If a key rests > 0.30 mm, recalibrate it in the O3C menu."
-                className={`rounded border px-2 py-0.5 text-[10px] font-medium transition-colors ${
-                  tareEnabled
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : hasRestOffset
-                      ? 'border-amber-500/60 text-amber-500 hover:bg-amber-500/10'
-                      : 'border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
-                }`}
-              >
-                {tareEnabled ? 'Tare ON (relative)' : hasRestOffset ? 'Tare Rest (offset!)' : 'Tare Rest'}
-              </button>
-            )}
+            <span className="flex items-center gap-1.5 text-emerald-500 font-semibold">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              LIVE HALL SENSOR (0x15)
+            </span>
+            <button
+              type="button"
+              onClick={onToggleTare}
+              title="Subtract resting offset visually (does NOT modify device calibration). If a key rests > 0.30 mm, recalibrate it in the O3C menu."
+              className={`rounded border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                tareEnabled
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : hasRestOffset
+                    ? 'border-amber-500/60 text-amber-500 hover:bg-amber-500/10'
+                    : 'border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
+              }`}
+            >
+              {tareEnabled ? 'Tare ON (relative)' : hasRestOffset ? 'Tare Rest (offset!)' : 'Tare Rest'}
+            </button>
           </div>
           <span>
-            RT: {profile.keys.K1.rtEnabled ? `${profile.keys.K1.rtPressMm.toFixed(2)}/${profile.keys.K1.rtReleaseMm.toFixed(2)} mm` : 'OFF'}
+            {profile.keys.K1.label} · {profile.keys.K2.label} · {profile.keys.K3.label}
           </span>
         </div>
       </div>

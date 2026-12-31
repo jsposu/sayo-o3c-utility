@@ -12,7 +12,6 @@ import type {
   KeyId,
   KnobConfig,
   PacketLogEntry,
-  PollingRate,
   Profile,
   RgbConfig,
   ScreenConfig,
@@ -73,7 +72,6 @@ export function App() {
   const [udevHintVisible, setUdevHintVisible] = useState(false);
   const [packetLog, setPacketLog] = useState<PacketLogEntry[]>([]);
   const [flashProgress, setFlashProgress] = useState<number | null>(null);
-  const [screenHold, setScreenHold] = useState(false);
   const [liveStreaming, setLiveStreaming] = useState(false);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -155,11 +153,11 @@ export function App() {
     };
   }, [client, liveStreaming]);
 
-  // Synchronized Screen Hold / Live Stream loop over 0x3E + 0x25:
+  // Synchronized Live Stream loop over 0x3E + 0x25:
   // Polls live hardware state → waits 1 paint frame → pushes updated 160x80 frame immediately!
   const triggerScreenPushRef = useRef<(() => void) | null>(null);
   useEffect(() => {
-    if (!client || (!liveStreaming && !screenHold)) {
+    if (!client || !liveStreaming) {
       triggerScreenPushRef.current = null;
       return;
     }
@@ -167,6 +165,7 @@ export function App() {
     let cancelled = false;
     let timer = 0;
     const order = activeProfile.screen.colorOrder || 'rgb565';
+    const isStaticCustom = activeProfile.screen.template === 'custom_image';
 
     const pushLoop = async () => {
       if (cancelled) return;
@@ -182,12 +181,11 @@ export function App() {
           }
         } catch {
           setLiveStreaming(false);
-          setScreenHold(false);
           return;
         }
       }
       if (!cancelled) {
-        const delay = liveStreaming ? (client.isHighSpeed ? 65 : 140) : 420;
+        const delay = isStaticCustom ? 420 : client.isHighSpeed ? 65 : 140;
         timer = window.setTimeout(pushLoop, delay);
       }
     };
@@ -203,14 +201,14 @@ export function App() {
       triggerScreenPushRef.current = null;
       window.clearTimeout(timer);
     };
-  }, [client, liveStreaming, screenHold, activeProfile.screen.colorOrder]);
+  }, [client, liveStreaming, activeProfile.screen.colorOrder, activeProfile.screen.template]);
 
-  // Wake screen push immediately on any keypress while holding/streaming!
+  // Wake screen push immediately on any keypress or screen edit while streaming!
   useEffect(() => {
-    if ((screenHold || liveStreaming) && triggerScreenPushRef.current) {
+    if (liveStreaming && triggerScreenPushRef.current) {
       triggerScreenPushRef.current();
     }
-  }, [snapshot.totalCount, screenHold, liveStreaming]);
+  }, [snapshot.totalCount, liveStreaming, activeProfile.screen]);
 
   // Live RGB push while connected (debounced 140ms)
   const rgbInitializedRef = useRef(false);
@@ -312,14 +310,6 @@ export function App() {
     [activeProfile.keys, handleUpdateKeyConfig, showToast]
   );
 
-  const handleUpdatePollingRate = useCallback(
-    (pollingRate: PollingRate) => {
-      updateActiveProfile((p) => ({ ...p, pollingRate }));
-      markDirty('Keys');
-    },
-    [updateActiveProfile, markDirty]
-  );
-
   const handleUpdateScreen = useCallback(
     (patch: Partial<ScreenConfig>) => {
       updateActiveProfile((p) => ({ ...p, screen: { ...p.screen, ...patch } }));
@@ -346,7 +336,6 @@ export function App() {
 
   const clearDisconnectedState = useCallback(() => {
     setLiveStreaming(false);
-    setScreenHold(false);
     setClient(null);
     setDeviceName(null);
     setFirmwareHex(null);
@@ -460,9 +449,13 @@ export function App() {
     busyIoRef.current = true;
     try {
       await client.saveProfile(activeProfile);
+      if (dirtySections.includes('Display') && activeProfile.screen.template !== 'custom_image') {
+        setLiveStreaming(false);
+        await client.savePermanentScreen(activeProfile.screen);
+      }
       savedProfileRef.current = JSON.parse(JSON.stringify(activeProfile)) as Profile;
       setDirtySections([]);
-      showToast(`All changes saved to O3C flash!`);
+      showToast('All changes saved to O3C flash!');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Save failed';
       appendLog(makePacketLog('INFO', null, `Save error: ${msg}`));
@@ -481,40 +474,34 @@ export function App() {
     showToast('Unsaved changes discarded');
   };
 
-  const handleSaveRgb = async () => {
+  const handleToggleStream = async () => {
     if (!client) return;
-    setSaving(true);
-    busyIoRef.current = true;
-    try {
-      await client.applyRgb(activeProfile.rgb, true);
-      if (savedProfileRef.current) {
-        savedProfileRef.current = { ...savedProfileRef.current, rgb: { ...activeProfile.rgb } };
+    if (liveStreaming) {
+      setLiveStreaming(false);
+      busyIoRef.current = true;
+      try {
+        await client.exitScreenOverride();
+        showToast('Stream stopped — native O3C screen restored');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to restore screen');
+      } finally {
+        busyIoRef.current = false;
       }
-      setDirtySections((prev) => prev.filter((s) => s !== 'RGB'));
-      showToast('RGB saved to O3C flash!');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'RGB save failed';
-      appendLog(makePacketLog('INFO', null, `RGB save error: ${msg}`));
-      showToast(`RGB save error: ${msg}`);
-    } finally {
-      busyIoRef.current = false;
-      setSaving(false);
+      return;
     }
-  };
 
-  const handleFlashScreen = async () => {
-    if (!client || !screenCanvasRef.current) return;
+    if (!screenCanvasRef.current) return;
     setFlashProgress(5);
     busyIoRef.current = true;
     const order = activeProfile.screen.colorOrder || 'rgb565';
     try {
       await client.flashScreenFrame(screenCanvasRef.current, order, (pct) => setFlashProgress(pct));
-      setScreenHold(true);
-      showToast(`Holding 160×80 frame (${order.toUpperCase()}) on your O3C`);
+      setLiveStreaming(true);
+      showToast('Streaming 160×80 to your O3C');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Flash failed';
-      appendLog(makePacketLog('INFO', null, `Flash error: ${msg}`));
-      showToast(`Flash error: ${msg}`);
+      const msg = err instanceof Error ? err.message : 'Stream failed';
+      appendLog(makePacketLog('INFO', null, `Stream error: ${msg}`));
+      showToast(`Stream error: ${msg}`);
     } finally {
       busyIoRef.current = false;
       setTimeout(() => setFlashProgress(null), 400);
@@ -524,7 +511,6 @@ export function App() {
   const handleSavePermanentScreen = async () => {
     if (!client) return;
     setLiveStreaming(false);
-    setScreenHold(false);
     setSaving(true);
     busyIoRef.current = true;
     try {
@@ -542,30 +528,6 @@ export function App() {
       busyIoRef.current = false;
       setSaving(false);
     }
-  };
-
-  const handleRestoreNativeScreen = async () => {
-    if (!client) return;
-    setLiveStreaming(false);
-    setScreenHold(false);
-    busyIoRef.current = true;
-    try {
-      await client.exitScreenOverride();
-      showToast('Restored onboard SayoDevice O3C screen');
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to restore screen');
-    } finally {
-      busyIoRef.current = false;
-    }
-  };
-
-  const handleToggleLiveStream = () => {
-    if (!client) return;
-    setLiveStreaming((prev) => {
-      const next = !prev;
-      showToast(next ? 'Live streaming 160×80 to O3C!' : 'Live stream stopped');
-      return next;
-    });
   };
 
   const handleExportJson = () => {
@@ -627,15 +589,12 @@ export function App() {
         profiles={profiles}
         activeProfileId={activeProfile.id}
         onSelectProfile={setActiveProfileId}
-        connected={isConnected}
         deviceName={deviceName}
         firmwareHex={firmwareHex}
         pollingRate={client ? (client.isHighSpeed ? 8000 : 1000) : activeProfile.pollingRate}
-        onConnect={handleConnect}
         onDisconnect={handleDisconnect}
         packetLog={packetLog}
         onClearLog={() => setPacketLog([])}
-        udevHintVisible={udevHintVisible}
       />
 
       {!isConnected ? (
@@ -668,7 +627,6 @@ export function App() {
               onResetCustomPhoto={handleResetCustomPhoto}
               onResetCounters={resetCounters}
               screenCanvasRef={screenCanvasRef}
-              hardwareConnected={isConnected}
               tareEnabled={tareEnabled}
               onToggleTare={handleToggleTare}
               hasRestOffset={hasRestOffset}
@@ -679,26 +637,11 @@ export function App() {
               {activeTab === 'performance' && (
                 <PerformancePanel
                   profile={activeProfile}
-                  telemetry={snapshot}
                   selectedKeys={selectedKeys}
                   onToggleKey={handleToggleKey}
                   onSelectAllKeys={handleSelectAllKeys}
                   onUpdateKeyConfig={handleUpdateKeyConfig}
                   onApplyKeyToAll={handleApplyKeyToAll}
-                  onUpdatePollingRate={handleUpdatePollingRate}
-                  onSelectScreenTemplate={(tpl) => handleUpdateScreen({ template: tpl })}
-                  onUpdateScreen={handleUpdateScreen}
-                  onFlashScreen={handleFlashScreen}
-                  onSavePermanentScreen={handleSavePermanentScreen}
-                  onRestoreNativeScreen={handleRestoreNativeScreen}
-                  screenHold={screenHold}
-                  liveStreaming={liveStreaming}
-                  onToggleLiveStream={handleToggleLiveStream}
-                  onSaveProfile={handleSaveProfile}
-                  onOpenDisplayStudio={() => setActiveTab('display')}
-                  flashProgress={flashProgress}
-                  saving={saving}
-                  connected={isConnected}
                 />
               )}
 
@@ -707,13 +650,9 @@ export function App() {
                   profile={activeProfile}
                   telemetry={snapshot}
                   onUpdateScreen={handleUpdateScreen}
-                  onFlashScreen={handleFlashScreen}
+                  onToggleStream={handleToggleStream}
                   onSavePermanentScreen={handleSavePermanentScreen}
-                  onRestoreNativeScreen={handleRestoreNativeScreen}
-                  screenHold={screenHold}
                   liveStreaming={liveStreaming}
-                  onToggleLiveStream={handleToggleLiveStream}
-                  connected={isConnected}
                   isHighSpeed={Boolean(client?.isHighSpeed)}
                   flashProgress={flashProgress}
                   screenCanvasRef={screenCanvasRef}
@@ -736,9 +675,6 @@ export function App() {
                 <RgbPanel
                   profile={activeProfile}
                   onUpdateRgb={handleUpdateRgb}
-                  onSaveRgb={handleSaveRgb}
-                  connected={isConnected}
-                  saving={saving}
                 />
               )}
             </div>
@@ -750,7 +686,6 @@ export function App() {
       {isConnected && (
         <UnsavedChangesBar
           dirtySections={dirtySections}
-          connected={isConnected}
           saving={saving}
           onSave={handleSaveProfile}
           onDiscard={handleDiscardChanges}

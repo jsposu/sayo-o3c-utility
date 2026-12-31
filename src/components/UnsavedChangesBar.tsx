@@ -3,7 +3,6 @@ import { RotateCcw, Save, Zap } from 'lucide-react';
 
 interface UnsavedChangesBarProps {
   dirtySections: string[];
-  connected: boolean;
   saving: boolean;
   onSave: () => void;
   onDiscard: () => void;
@@ -11,7 +10,6 @@ interface UnsavedChangesBarProps {
 
 export const UnsavedChangesBar: React.FC<UnsavedChangesBarProps> = ({
   dirtySections,
-  connected,
   saving,
   onSave,
   onDiscard,
