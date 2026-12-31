@@ -12,7 +12,6 @@ interface LandingScreenProps {
   connectError: string | null;
   udevHintVisible: boolean;
   onConnect: () => void;
-  customPhotoUrl: string | null;
 }
 
 export const LandingScreen: React.FC<LandingScreenProps> = ({
@@ -23,7 +22,6 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
   connectError,
   udevHintVisible,
   onConnect,
-  customPhotoUrl,
 }) => {
   const hidSupported = isWebHidSupported();
   const [osTab, setOsTab] = useState<'linux' | 'windows'>(() =>
@@ -36,7 +34,7 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
     if (udevHintVisible) setOsTab('linux');
   }, [udevHintVisible]);
 
-  const imgSrc = customPhotoUrl || `${import.meta.env.BASE_URL}assets/sayo-o3c-black.png`;
+  const imgSrc = `${import.meta.env.BASE_URL}assets/sayo-o3c-black.png`;
 
   const copyCmd = async () => {
     try {
@@ -58,34 +56,30 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
         >
           <div
             className="relative w-[290px] sm:w-[340px] select-none"
-            style={customPhotoUrl ? undefined : { aspectRatio: '469 / 498' }}
+            style={{ aspectRatio: '469 / 498' }}
           >
-            {!customPhotoUrl && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute left-[8%] top-[35%] h-[63%] w-[84%] rounded-[26px]"
-                style={{
-                  boxShadow:
-                    theme === 'dark'
-                      ? '0 34px 66px -14px rgba(0,0,0,0.88)'
-                      : '0 28px 50px -14px rgba(0,0,0,0.30)',
-                }}
-              />
-            )}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute left-[8%] top-[35%] h-[63%] w-[84%] rounded-[26px]"
+              style={{
+                boxShadow:
+                  theme === 'dark'
+                    ? '0 34px 66px -14px rgba(0,0,0,0.88)'
+                    : '0 28px 50px -14px rgba(0,0,0,0.30)',
+              }}
+            />
             <img
               src={imgSrc}
               alt="Real matte-black SayoDevice O3C"
               draggable={false}
               className="relative z-0 block h-full w-full object-contain"
             />
-            {!customPhotoUrl && (
-              <div
-                className="pointer-events-none absolute z-[5] overflow-hidden rounded-[2px] border border-black/40"
-                style={{ left: '50.53%', top: '41.16%', width: '29.0%', height: '15.66%' }}
-              >
-                <ScreenCanvas profile={profile} telemetry={telemetry} className="h-full w-full" />
-              </div>
-            )}
+            <div
+              className="pointer-events-none absolute z-[5] overflow-hidden rounded-[2px] border border-black/40"
+              style={{ left: '50.53%', top: '41.16%', width: '29.0%', height: '15.66%' }}
+            >
+              <ScreenCanvas profile={profile} telemetry={telemetry} className="h-full w-full" />
+            </div>
           </div>
         </div>
 

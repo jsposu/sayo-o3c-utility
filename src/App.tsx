@@ -31,7 +31,6 @@ import { UnsavedChangesBar } from './components/UnsavedChangesBar';
 const STORAGE_PROFILES = 'sayo_o3c_profiles_v1';
 const STORAGE_ACTIVE = 'sayo_o3c_active_v1';
 const STORAGE_THEME = 'sayo_o3c_theme_v1';
-const STORAGE_PHOTO = 'sayo_o3c_custom_photo_v1';
 
 type DirtySection = 'Keys' | 'Keybinds' | 'RGB' | 'Display';
 
@@ -78,9 +77,6 @@ export function App() {
   );
   // True multi-key selection: default all 3 selected, toggle K1/K2/K3 independently!
   const [selectedKeys, setSelectedKeys] = useState<KeyId[]>(['K1', 'K2', 'K3']);
-  const [customPhotoUrl, setCustomPhotoUrl] = useState<string | null>(
-    () => localStorage.getItem(STORAGE_PHOTO)
-  );
 
   // Real WebHID SayoClient state (editor is gated strictly on connected client)
   const [client, setClient] = useState<SayoClient | null>(null);
@@ -622,22 +618,6 @@ export function App() {
     showToast(`Profile "${def.name}" reset — click Save to O3C`);
   };
 
-  const handleUploadCustomPhoto = (url: string) => {
-    setCustomPhotoUrl(url);
-    try {
-      localStorage.setItem(STORAGE_PHOTO, url);
-    } catch {
-      // ignore if photo too large for localStorage
-    }
-    showToast('Custom photo applied');
-  };
-
-  const handleResetCustomPhoto = () => {
-    setCustomPhotoUrl(null);
-    localStorage.removeItem(STORAGE_PHOTO);
-    showToast('Studio photo restored');
-  };
-
   const isConnected = Boolean(client);
 
   return (
@@ -668,7 +648,6 @@ export function App() {
           connectError={connectError}
           udevHintVisible={udevHintVisible}
           onConnect={handleConnect}
-          customPhotoUrl={customPhotoUrl}
         />
       ) : (
         <main className="mx-auto w-full max-w-[1440px] flex-1 px-5 pb-24 lg:px-7">
@@ -684,9 +663,6 @@ export function App() {
               onPressKey={pressKey}
               onReleaseKey={releaseKey}
               onManualDepth={setManualDepth}
-              customPhotoUrl={customPhotoUrl}
-              onUploadCustomPhoto={handleUploadCustomPhoto}
-              onResetCustomPhoto={handleResetCustomPhoto}
               onResetCounters={resetCounters}
               screenCanvasRef={screenCanvasRef}
               previewScreensaver={
