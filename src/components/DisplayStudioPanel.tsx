@@ -1,0 +1,258 @@
+import React, { useRef } from 'react';
+import { Download, Grid3X3, RotateCw, Upload, Zap } from 'lucide-react';
+import type { Profile, ScreenConfig, ScreenTemplateId, TelemetrySnapshot } from '../types';
+import { ACCENT_SWATCHES } from '../data/presets';
+import { ScreenCanvas } from './ScreenCanvas';
+import { encodeCanvasToRGB565 } from '../hid/sayoProtocol';
+import { downloadCanvasPng, downloadRgb565Bin } from '../utils/screenRenderer';
+
+interface DisplayStudioPanelProps {
+  profile: Profile;
+  telemetry: TelemetrySnapshot;
+  onUpdateScreen: (patch: Partial<ScreenConfig>) => void;
+  onFlashScreen: () => void;
+  flashProgress: number | null;
+  screenCanvasRef: React.MutableRefObject<HTMLCanvasElement | null>;
+}
+
+const TEMPLATES: Array<{ id: ScreenTemplateId; name: string; desc: string }> = [
+  { id: 'stats_hud', name: 'Stats HUD', desc: 'KPS + MAX + Count + gráfica' },
+  { id: 'bongo_cat', name: 'Bongo Cat', desc: 'Pixel art reactivo a K1/K2/K3' },
+  { id: 'minimal_clock', name: 'Minimal Clock', desc: 'Reloj suizo + tag + 8KHz' },
+  { id: 'travel_bars', name: 'Travel Bars', desc: 'Barras mm en tiempo real' },
+  { id: 'pulse_wave', name: 'Pulse Wave', desc: 'Ecualizador de ritmo' },
+  { id: 'custom_image', name: 'Imagen / GIF', desc: 'Sube PNG, JPG o GIF' },
+];
+
+export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
+  profile,
+  telemetry,
+  onUpdateScreen,
+  onFlashScreen,
+  flashProgress,
+  screenCanvasRef,
+}) => {
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const { screen } = profile;
+
+  const handleFile = (file: File | undefined) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onUpdateScreen({
+          template: 'custom_image',
+          customImageDataUrl: reader.result,
+        });
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleExportPng = () => {
+    if (screenCanvasRef.current) {
+      downloadCanvasPng(screenCanvasRef.current, `sayo-o3c-${screen.template}.png`);
+    }
+  };
+
+  const handleExportBin = () => {
+    if (screenCanvasRef.current) {
+      const bytes = encodeCanvasToRGB565(screenCanvasRef.current);
+      downloadRgb565Bin(bytes, `sayo-o3c-${screen.template}-160x80.bin`);
+    }
+  };
+
+  return (
+    <div className="studio-card rounded-2xl p-6 space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-[19px] font-semibold tracking-tight">Display Studio — 160×80 IPS</h2>
+          <p className="mt-0.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+            0.96&quot; COLOR NATIVO // RGB565 (25,600 BYTES)
+          </p>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => onUpdateScreen({ showPixelGrid: !screen.showPixelGrid })}
+            className={`flex items-center gap-1 rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors ${
+              screen.showPixelGrid
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
+            }`}
+          >
+            <Grid3X3 className="h-3.5 w-3.5" />
+            <span>Grid</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onUpdateScreen({ rotation: screen.rotation === 0 ? 180 : 0 })}
+            className="flex items-center gap-1 rounded-md border border-[var(--border)] px-2.5 py-1 font-mono text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition-colors"
+          >
+            <RotateCw className="h-3.5 w-3.5" />
+            <span>{screen.rotation}°</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Large preview */}
+      <div className="flex items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--bg-card-subtle)] p-6">
+        <div className="w-full max-w-[360px] overflow-hidden rounded-[4px] border border-black/50 shadow-xl" style={{ aspectRatio: '2 / 1' }}>
+          <ScreenCanvas
+            profile={profile}
+            telemetry={telemetry}
+            showGrid={screen.showPixelGrid}
+            className="h-full w-full"
+          />
+        </div>
+      </div>
+
+      {/* Template grid */}
+      <div>
+        <div className="mb-2.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+          Plantillas integradas
+        </div>
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+          {TEMPLATES.map((tpl) => {
+            const active = screen.template === tpl.id;
+            return (
+              <button
+                key={tpl.id}
+                type="button"
+                onClick={() => onUpdateScreen({ template: tpl.id })}
+                className={`flex flex-col items-start rounded-xl border p-3 text-left transition-all ${
+                  active
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                    : 'border-[var(--border)] bg-[var(--bg-card)] hover:border-[var(--border-strong)]'
+                }`}
+              >
+                <div className="flex w-full items-center justify-between">
+                  <span className="text-[12.5px] font-semibold text-[var(--text-primary)]">{tpl.name}</span>
+                  {active && <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />}
+                </div>
+                <span className="mt-1 text-[11px] text-[var(--text-muted)] leading-snug">{tpl.desc}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Customization controls */}
+      <div className="grid gap-4 border-t border-[var(--border)] pt-5 sm:grid-cols-2">
+        <div>
+          <label htmlFor="gamer-tag" className="mb-1.5 block font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
+            Gamer Tag / Texto
+          </label>
+          <input
+            id="gamer-tag"
+            type="text"
+            maxLength={14}
+            value={screen.gamerTag}
+            onChange={(e) => onUpdateScreen({ gamerTag: e.target.value })}
+            className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-card-subtle)] px-3 py-2 font-mono text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+          />
+        </div>
+
+        <div>
+          <span className="mb-1.5 block font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
+            Color de acento IPS
+          </span>
+          <div className="flex items-center gap-2 pt-1">
+            {ACCENT_SWATCHES.map((sw) => (
+              <button
+                key={sw.hex}
+                type="button"
+                aria-label={sw.name}
+                onClick={() => onUpdateScreen({ accentColor: sw.hex })}
+                className={`h-7 w-7 rounded-md border transition-transform hover:scale-105 ${
+                  screen.accentColor.toUpperCase() === sw.hex ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-card)]' : 'border-black/20'
+                }`}
+                style={{ backgroundColor: sw.hex }}
+              />
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Brightness + upload */}
+      <div className="grid gap-4 sm:grid-cols-2 items-center">
+        <div>
+          <div className="mb-1.5 flex items-center justify-between font-mono text-[11px]">
+            <span className="text-[var(--text-muted)] uppercase tracking-wider">Brillo IPS</span>
+            <span className="text-[var(--text-primary)] font-medium">{screen.brightness}%</span>
+          </div>
+          <input
+            type="range"
+            min={10}
+            max={100}
+            step={5}
+            value={screen.brightness}
+            onChange={(e) => onUpdateScreen({ brightness: Number(e.target.value) })}
+            className="studio-slider"
+          />
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-card-subtle)] px-3 py-2 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <span>Subir PNG / GIF</span>
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/png,image/jpeg,image/gif,image/webp"
+            className="hidden"
+            onChange={(e) => handleFile(e.target.files?.[0])}
+          />
+          {screen.template === 'custom_image' && (
+            <button
+              type="button"
+              onClick={() => onUpdateScreen({ customImageFit: screen.customImageFit === 'cover' ? 'contain' : 'cover' })}
+              className="rounded-lg border border-[var(--border)] px-2.5 py-2 font-mono text-[10.5px] uppercase text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+            >
+              {screen.customImageFit}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Actions */}
+      <div className="flex flex-wrap gap-2.5 border-t border-[var(--border)] pt-5">
+        <button
+          type="button"
+          disabled={flashProgress !== null}
+          onClick={onFlashScreen}
+          className="relative flex flex-1 min-w-[180px] items-center justify-center gap-2 overflow-hidden rounded-lg bg-[var(--accent)] px-4 py-2.5 text-[13px] font-semibold text-white hover:bg-[var(--accent-hover)] transition-colors"
+        >
+          {flashProgress !== null && (
+            <span className="absolute inset-y-0 left-0 bg-black/20" style={{ width: `${flashProgress}%` }} />
+          )}
+          <Zap className="relative h-4 w-4" />
+          <span className="relative">{flashProgress !== null ? `Flasheando… ${flashProgress}%` : 'Flash Screen'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handleExportPng}
+          className="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-chip)] px-3.5 py-2.5 font-mono text-[11.5px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
+        >
+          <Download className="h-3.5 w-3.5" />
+          <span>PNG 160×80</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handleExportBin}
+          className="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-chip)] px-3.5 py-2.5 font-mono text-[11.5px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
+        >
+          <Download className="h-3.5 w-3.5" />
+          <span>RGB565 .bin</span>
+        </button>
+      </div>
+    </div>
+  );
+};
