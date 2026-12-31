@@ -100,20 +100,20 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
               type="button"
               onClick={onResetCustomPhoto}
               className="flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-card)]/90 px-2.5 py-1 font-mono text-[10px] font-medium text-[var(--text-secondary)] backdrop-blur hover:text-[var(--text-primary)]"
-              title="Volver a la foto de estudio"
+              title="Restore studio photo"
             >
               <RotateCcw className="h-3 w-3" />
-              <span>Restaurar</span>
+              <span>Restore</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => fileRef.current?.click()}
             className="flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-card)]/90 px-2.5 py-1 font-mono text-[10px] font-medium text-[var(--text-secondary)] backdrop-blur hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition-colors"
-            title="Subir una foto real de tu propio SayoDevice O3C"
+            title="Upload a real photo of your own SayoDevice O3C"
           >
             <Camera className="h-3 w-3" />
-            <span>Mi foto</span>
+            <span>My photo</span>
           </button>
           <input
             ref={fileRef}
@@ -133,7 +133,7 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
             type="button"
             onClick={onResetCounters}
             className="hover:text-[var(--accent)] transition-colors"
-            title="Reiniciar contador"
+            title="Reset counter"
           >
             MAX {Math.round(telemetry.maxKps)}
           </button>
@@ -163,7 +163,7 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
             {/* Real matte-black SayoDevice O3C photograph */}
             <img
               src={imgSrc}
-              alt="SayoDevice O3C negro real"
+              alt="Real matte-black SayoDevice O3C"
               draggable={false}
               className={`relative z-0 block w-full ${
                 isCustomPhoto ? 'h-auto rounded-xl object-contain shadow-xl' : 'h-full object-contain'
@@ -314,7 +314,7 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigateTab('display')}
-                title="Abrir editor de pantalla 160×80"
+                title="Open 160×80 display editor"
                 className="group absolute z-[5] overflow-hidden rounded-[2px] border border-black/40 focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                 style={{
                   left: `${PHOTO_BOUNDS.screen.left}%`,
@@ -338,7 +338,7 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigateTab('keybinds')}
-                title="Configurar perilla (Knob)"
+                title="Configure rotary knob"
                 className="absolute z-[5] rounded-full transition hover:ring-2 hover:ring-[var(--accent)]/60 focus:outline-none"
                 style={{
                   left: `${PHOTO_BOUNDS.knob.left}%`,
@@ -364,7 +364,7 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
                     onPointerDown={() => onPressKey(id)}
                     onPointerUp={() => onReleaseKey(id)}
                     onPointerLeave={() => onReleaseKey(id)}
-                    title={`${id} (${profile.keys[id].binding}) — Mantén presionado para probar`}
+                    title={`${id} (${profile.keys[id].binding}) — Hold to test press`}
                     className={`absolute z-[6] rounded-[8px] transition-all duration-75 focus:outline-none ${
                       selected
                         ? 'ring-2 ring-[var(--accent)]/85'
@@ -428,7 +428,7 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
                   {/* Interactive bar column (hold/drag to sweep exact mm!) */}
                   <div
                     role="slider"
-                    aria-label={`Recorrido ${id}`}
+                    aria-label={`${id} travel depth`}
                     aria-valuemin={0}
                     aria-valuemax={4}
                     aria-valuenow={Number(t.depthMm.toFixed(2))}
@@ -456,7 +456,7 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
                           : 'border-[var(--border)]'
                     }`}
                     style={{ backgroundColor: 'var(--bar-track)' }}
-                    title="Arrastra arriba/abajo para probar Rapid Trigger en mm"
+                    title="Drag up/down to test Rapid Trigger in mm"
                   >
                     {/* Live orange depth fill */}
                     <div
@@ -495,11 +495,11 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 pt-2 text-[11px] text-[var(--text-muted)] font-mono">
           <span>
-            Prueba en vivo: teclas{' '}
+            Live test: press{' '}
             <strong className="text-[var(--text-secondary)]">
               {profile.keys.K1.label} · {profile.keys.K2.label} · {profile.keys.K3.label}
             </strong>{' '}
-            o arrastra las barras
+            or drag the bars
           </span>
           <span>
             RT: {profile.keys.K1.rtEnabled ? `${profile.keys.K1.rtPressMm.toFixed(2)}/${profile.keys.K1.rtReleaseMm.toFixed(2)} mm` : 'OFF'}

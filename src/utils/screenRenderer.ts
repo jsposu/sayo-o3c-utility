@@ -156,6 +156,61 @@ function drawStatsHud(
   drawPixelText(ctx, profile.pollingRate === 8000 ? '8K' : profile.pollingRate === 4000 ? '4K' : '1K', 142, 6, '#64748B', 1);
 }
 
+function drawPaw(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angleRad: number,
+  slapped: boolean
+) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angleRad);
+
+  const ink = '#18181B';
+  const pink = '#FFA3C2';
+
+  // Soft white paw silhouette with crisp classic Bongo Cat black lineart
+  ctx.fillStyle = '#FFFFFF';
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 2.3;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  ctx.beginPath();
+  if (slapped) {
+    // Flattened cute tapping paw resting on the desk / keypad
+    ctx.ellipse(0, 0, 10.5, 6.2, 0, 0, Math.PI * 2);
+  } else {
+    // Raised chubby waving paw
+    ctx.moveTo(-7, 10);
+    ctx.quadraticCurveTo(-9, -4, -3, -9);
+    ctx.quadraticCurveTo(0, -11, 3, -9);
+    ctx.quadraticCurveTo(9, -4, 7, 10);
+    ctx.quadraticCurveTo(0, 12, -7, 10);
+    ctx.closePath();
+  }
+  ctx.fill();
+  ctx.stroke();
+
+  // Cute pink toe beans when paw is raised
+  if (!slapped) {
+    ctx.fillStyle = pink;
+    // Main pad
+    ctx.beginPath();
+    ctx.ellipse(0, 1.5, 3.3, 2.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // 3 tiny toes
+    ctx.beginPath();
+    ctx.arc(-3.6, -3.2, 1.5, 0, Math.PI * 2);
+    ctx.arc(0, -4.6, 1.6, 0, Math.PI * 2);
+    ctx.arc(3.6, -3.2, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
 function drawBongoCat(
   ctx: CanvasRenderingContext2D,
   profile: Profile,
@@ -163,126 +218,162 @@ function drawBongoCat(
   timeMs: number
 ) {
   const accent = profile.screen.accentColor || '#FF4D00';
-  ctx.fillStyle = '#0C0E12';
-  ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
+  const ink = '#18181B';
+  const pink = '#FFA3C2';
 
-  // Faint dot grid
-  ctx.fillStyle = 'rgba(255,255,255,0.06)';
-  for (let y = 4; y < SCREEN_H; y += 8) {
-    for (let x = 4; x < SCREEN_W; x += 8) {
-      ctx.fillRect(x, y, 1, 1);
-    }
-  }
+  // Authentic SayoDevice Bongo Cat: clean pure white canvas with smooth anti-aliased lineart
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
 
   const k1 = telemetry.keys.K1.pressed;
   const k2 = telemetry.keys.K2.pressed;
   const k3 = telemetry.keys.K3.pressed;
-  const bounce = k1 || k2 || k3 ? 2 : Math.sin(timeMs / 420) > 0.6 ? 1 : 0;
+  const leftHit = k1;
+  const rightHit = k2 || k3;
+  const squash = leftHit || rightHit ? 1.5 : Math.sin(timeMs / 520) * 0.6;
 
-  // Desk line (diagonal like classic Bongo Cat)
-  ctx.strokeStyle = '#94A3B8';
-  ctx.lineWidth = 2;
+  // Cat body + head tucked cleanly behind the slanted desk
+  ctx.save();
+  ctx.translate(95, 44 + squash);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 2.4;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Iconic seamless round chubby Bongo Cat head + ears + shoulders silhouette
   ctx.beginPath();
-  ctx.moveTo(0, 48);
-  ctx.lineTo(160, 74);
+  // Bottom-left shoulder behind table
+  ctx.moveTo(-36, 26);
+  ctx.bezierCurveTo(-37, 4, -33, -12, -26, -18);
+  // Left ear (smooth classic cat ear curve)
+  ctx.quadraticCurveTo(-28, -32, -22, -34);
+  ctx.quadraticCurveTo(-15, -34, -9, -24);
+  // Forehead curve
+  ctx.quadraticCurveTo(0, -27, 9, -24);
+  // Right ear
+  ctx.quadraticCurveTo(15, -34, 22, -34);
+  ctx.quadraticCurveTo(28, -32, 26, -18);
+  // Right cheek & shoulder behind table
+  ctx.bezierCurveTo(33, -12, 37, 4, 36, 26);
+  ctx.closePath();
+  ctx.fill();
   ctx.stroke();
 
-  // Mini keypad on desk
-  ctx.fillStyle = '#1E293B';
-  ctx.fillRect(36, 56, 40, 12);
-  ctx.fillStyle = k1 ? accent : '#475569';
-  ctx.fillRect(40, 58, 10, 6);
-  ctx.fillStyle = k2 ? accent : '#475569';
-  ctx.fillRect(52, 58, 10, 6);
-  ctx.fillStyle = k3 ? '#00D1FF' : '#475569';
-  ctx.fillRect(64, 58, 10, 6);
-
-  // Cat body & head (pixel stylized crisp silhouette)
-  const hx = 68;
-  const hy = 20 + bounce;
-
-  ctx.fillStyle = '#F8FAFC';
-  // Body blob
+  // Soft blush cheeks
+  ctx.fillStyle = pink;
+  ctx.globalAlpha = 0.65;
   ctx.beginPath();
-  ctx.ellipse(hx + 22, hy + 28, 28, 20, 0, Math.PI, Math.PI * 2);
+  ctx.ellipse(-16, -2.5, 4.2, 2.3, 0, 0, Math.PI * 2);
+  ctx.ellipse(16, -2.5, 4.2, 2.3, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillRect(hx - 4, hy + 26, 54, 24);
+  ctx.globalAlpha = 1;
 
-  // Ears
+  // Cute round black eyes
+  ctx.fillStyle = ink;
   ctx.beginPath();
-  ctx.moveTo(hx - 2, hy + 14);
-  ctx.lineTo(hx + 4, hy - 2);
-  ctx.lineTo(hx + 16, hy + 10);
+  ctx.arc(-11, -8, 2.8, 0, Math.PI * 2);
+  ctx.arc(11, -8, 2.8, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Classic curved `:3` / `w` Bongo Cat mouth
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 2.0;
+  ctx.beginPath();
+  ctx.moveTo(-6, -4.5);
+  ctx.quadraticCurveTo(-3, 0, 0, -4.5);
+  ctx.quadraticCurveTo(3, 0, 6, -4.5);
+  ctx.stroke();
+
+  ctx.restore();
+
+  // Classic diagonal white table foreground (clips cat torso cleanly behind desk)
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  ctx.moveTo(0, 48);
+  ctx.lineTo(160, 72);
+  ctx.lineTo(160, 80);
+  ctx.lineTo(0, 80);
   ctx.closePath();
   ctx.fill();
 
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 2.2;
   ctx.beginPath();
-  ctx.moveTo(hx + 28, hy + 10);
-  ctx.lineTo(hx + 40, hy - 2);
-  ctx.lineTo(hx + 46, hy + 14);
-  ctx.closePath();
+  ctx.moveTo(-2, 47.5);
+  ctx.lineTo(162, 72.5);
+  ctx.stroke();
+
+  // Cute mini 3-key bongo keypad sitting in perspective on the desk
+  ctx.save();
+  ctx.translate(64, 58.5);
+  ctx.rotate(0.15);
+  ctx.fillStyle = '#F4F4F5';
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.roundRect(-18, -5, 38, 12, 2.5);
   ctx.fill();
+  ctx.stroke();
 
-  // Inner ears
-  ctx.fillStyle = accent;
-  ctx.fillRect(hx + 5, hy + 5, 4, 4);
-  ctx.fillRect(hx + 36, hy + 5, 4, 4);
+  const keys: Array<[boolean, number, string]> = [
+    [k1, -14, accent],
+    [k2, -3, accent],
+    [k3, 8, '#00D1FF'],
+  ];
+  keys.forEach(([pressed, kx, color]) => {
+    ctx.fillStyle = pressed ? color : '#FFFFFF';
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 1.2;
+    ctx.fillRect(kx, pressed ? -1.5 : -3, 8.5, pressed ? 5.5 : 7);
+    ctx.strokeRect(kx, pressed ? -1.5 : -3, 8.5, pressed ? 5.5 : 7);
+  });
+  ctx.restore();
 
-  // Head outline top curve
-  ctx.fillStyle = '#0C0E12';
-  // Eyes
-  ctx.fillRect(hx + 12, hy + 18, 4, 4);
-  ctx.fillRect(hx + 30, hy + 18, 4, 4);
-  // Mouth (w shape)
-  ctx.fillRect(hx + 19, hy + 23, 2, 2);
-  ctx.fillRect(hx + 21, hy + 25, 2, 2);
-  ctx.fillRect(hx + 23, hy + 23, 2, 2);
-  ctx.fillRect(hx + 25, hy + 25, 2, 2);
-  ctx.fillRect(hx + 27, hy + 23, 2, 2);
-
-  // Left paw (attached shoulder -> slams K1)
-  ctx.fillStyle = '#F8FAFC';
-  ctx.strokeStyle = '#F8FAFC';
-  ctx.lineWidth = 8;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(hx + 2, hy + 28);
-  if (k1) {
-    ctx.lineTo(48, 56);
-    ctx.stroke();
+  // Left paw (raises playfully, slaps mini pad on K1)
+  if (leftHit) {
+    drawPaw(ctx, 56, 56.5, 0.15, true);
+    // Cute comic tap lines
     ctx.strokeStyle = accent;
     ctx.lineWidth = 1.5;
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.arc(46, 58, 7, Math.PI, Math.PI * 2);
+    ctx.moveTo(41, 52);
+    ctx.lineTo(45, 55);
+    ctx.moveTo(43, 47);
+    ctx.lineTo(47, 51);
     ctx.stroke();
   } else {
-    ctx.lineTo(hx - 14, hy + 16 + bounce);
-    ctx.stroke();
+    drawPaw(ctx, 63, 40 + squash * 0.5, -0.32, false);
   }
 
-  // Right paw (attached shoulder -> slams K2 / K3)
-  ctx.strokeStyle = '#F8FAFC';
-  ctx.lineWidth = 8;
-  ctx.beginPath();
-  ctx.moveTo(hx + 44, hy + 28);
-  if (k2 || k3) {
-    ctx.lineTo(66, 58);
-    ctx.stroke();
+  // Right paw (raises playfully, slaps desk/pad on K2 or K3)
+  if (rightHit) {
+    drawPaw(ctx, 79, 60.5, 0.15, true);
     ctx.strokeStyle = k3 ? '#00D1FF' : accent;
     ctx.lineWidth = 1.5;
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.arc(64, 60, 7, Math.PI, Math.PI * 2);
+    ctx.moveTo(91, 54);
+    ctx.lineTo(95, 51);
+    ctx.moveTo(94, 59);
+    ctx.lineTo(99, 57);
     ctx.stroke();
   } else {
-    ctx.lineTo(hx + 56, hy + 18 + bounce);
-    ctx.stroke();
+    drawPaw(ctx, 130, 44 + squash * 0.5, 0.34, false);
   }
 
-  // Top-left & top-right HUD counters
-  drawPixelText(ctx, 'KPS', 8, 8, '#94A3B8', 2);
-  drawPixelText(ctx, String(Math.round(telemetry.kps)).padStart(2, '0'), 8, 22, accent, 2);
-  drawPixelText(ctx, profile.screen.gamerTag || 'O3C', 112, 8, '#CBD5E1', 1);
-  drawPixelText(ctx, String(telemetry.totalCount), 8, 68, '#64748B', 1);
+  // Clean crisp dark HUD counters in top-left (authentic SayoDevice Bongo Cat Count UI)
+  ctx.imageSmoothingEnabled = false;
+  drawPixelText(ctx, 'KPS', 7, 7, '#71717A', 1);
+  drawPixelText(ctx, String(Math.round(telemetry.kps)).padStart(2, '0'), 7, 15, accent, 2);
+  drawPixelText(ctx, 'CNT', 7, 31, '#71717A', 1);
+  drawPixelText(ctx, String(telemetry.totalCount), 7, 39, ink, 1);
+
+  ctx.restore();
 }
 
 function drawMinimalClock(

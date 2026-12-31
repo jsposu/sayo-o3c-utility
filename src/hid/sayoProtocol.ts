@@ -3,13 +3,28 @@ import type { PacketLogEntry, Profile } from '../types';
 export const SAYO_VID = 0x8089;
 export const SAYO_O3C_PID = 0x0009;
 export const SAYO_REPORT_ID = 0x02;
-export const SAYO_PACKET_SIZE = 64;
+// Exact Report Count (63 / 0x3F) verified from O3C hidraw3 report_descriptor for reportId 0x02
+export const SAYO_PACKET_SIZE = 63;
+
+export const LINUX_UDEV_CMD =
+  `echo 'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="8089", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/70-sayodevice.rules && sudo udevadm control --reload-rules && sudo udevadm trigger`;
+
+export interface WebHidCollectionLike {
+  usagePage?: number;
+  usage?: number;
+}
+
+export interface WebHidInputReportEventLike extends Event {
+  reportId: number;
+  data: DataView;
+}
 
 export interface WebHidDeviceLike {
   opened: boolean;
   productName?: string;
   vendorId: number;
   productId: number;
+  collections?: WebHidCollectionLike[];
   open: () => Promise<void>;
   close: () => Promise<void>;
   sendReport: (reportId: number, data: Uint8Array) => Promise<void>;
@@ -19,14 +34,20 @@ export interface WebHidDeviceLike {
 
 interface NavigatorWithHid extends Navigator {
   hid?: {
-    requestDevice: (opts: { filters: Array<{ vendorId: number; usagePage?: number }> }) => Promise<WebHidDeviceLike[]>;
+    requestDevice: (opts: {
+      filters: Array<{ vendorId: number; usagePage?: number }>;
+    }) => Promise<WebHidDeviceLike[]>;
     getDevices: () => Promise<WebHidDeviceLike[]>;
   };
 }
 
 let logSeq = 1;
 
-export function makePacketLog(dir: 'TX' | 'RX' | 'INFO', bytes: Uint8Array | null, desc: string): PacketLogEntry {
+export function makePacketLog(
+  dir: 'TX' | 'RX' | 'INFO',
+  bytes: Uint8Array | null,
+  desc: string
+): PacketLogEntry {
   const now = new Date();
   const ts = now.toTimeString().slice(0, 8) + '.' + String(now.getMilliseconds()).padStart(3, '0');
   const hex = bytes
@@ -44,19 +65,56 @@ export function isWebHidSupported(): boolean {
 export async function connectSayoDevice(): Promise<WebHidDeviceLike> {
   const nav = navigator as NavigatorWithHid;
   if (!nav.hid) {
-    throw new Error('Tu navegador no soporta WebHID. Usa Chrome, Edge, Brave u Opera.');
+    throw new Error('WebHID is not supported in this browser. Use Chrome, Edge, Brave, or Opera.');
   }
+
+  // Filter strictly to SayoDevice O3C vendor configuration collections (skipping boot keyboard hidraw2)
   const devices = await nav.hid.requestDevice({
-    filters: [{ vendorId: SAYO_VID }],
+    filters: [
+      { vendorId: SAYO_VID, usagePage: 0xff12 },
+      { vendorId: SAYO_VID, usagePage: 0xff11 },
+      { vendorId: SAYO_VID, usagePage: 0xff00 },
+    ],
   });
+
   if (!devices.length) {
-    throw new Error('No se seleccionó ningún dispositivo SayoDevice.');
+    throw new Error('No SayoDevice selected.');
   }
-  const dev = devices[0];
-  if (!dev.opened) {
-    await dev.open();
+
+  const vendorDev =
+    devices.find((d) => d.collections?.some((c) => (c.usagePage ?? 0) >= 0xff00)) || devices[0];
+
+  if (!vendorDev.opened) {
+    try {
+      await vendorDev.open();
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      if (
+        /failed to open|notallowed|security|permission/i.test(rawMsg)
+      ) {
+        throw new Error(
+          'UDEV_PERMISSION:Failed to open device — Linux hidraw permissions required.'
+        );
+      }
+      throw new Error(rawMsg || 'Failed to open SayoDevice.');
+    }
   }
-  return dev;
+
+  return vendorDev;
+}
+
+export function attachInputReportListener(
+  device: WebHidDeviceLike,
+  onLog: (entry: PacketLogEntry) => void
+): () => void {
+  const handler = (ev: Event) => {
+    const reportEv = ev as WebHidInputReportEventLike;
+    const view = reportEv.data;
+    const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+    onLog(makePacketLog('RX', bytes, `Report 0x${reportEv.reportId.toString(16).toUpperCase().padStart(2, '0')} (${bytes.length} B)`));
+  };
+  device.addEventListener('inputreport', handler);
+  return () => device.removeEventListener('inputreport', handler);
 }
 
 export async function disconnectSayoDevice(device: WebHidDeviceLike | null): Promise<void> {
@@ -66,7 +124,7 @@ export async function disconnectSayoDevice(device: WebHidDeviceLike | null): Pro
 }
 
 /**
- * Builds a 64-byte SayoDevice O3C API v1 HID command packet.
+ * Builds a 63-byte SayoDevice O3C API v1 HID command packet (for reportId 0x02).
  * Structure: [cmdId, length, ...payload, checksum, ...zero padding]
  */
 export function buildSayoPacket(cmdId: number, payload: number[] | Uint8Array = []): Uint8Array {
@@ -82,6 +140,23 @@ export function buildSayoPacket(cmdId: number, payload: number[] | Uint8Array = 
   }
   buf[2 + len] = sum;
   return buf;
+}
+
+/**
+ * Sends a MetaInfo probe (0x00) to verify live TX/RX communication with the O3C.
+ */
+export async function probeSayoDevice(
+  device: WebHidDeviceLike,
+  onLog: (entry: PacketLogEntry) => void
+): Promise<void> {
+  const pkt = buildSayoPacket(0x00, []);
+  onLog(makePacketLog('TX', pkt, 'MetaInfo probe (0x00)'));
+  try {
+    await device.sendReport(SAYO_REPORT_ID, pkt);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Write failed';
+    onLog(makePacketLog('INFO', null, `Probe error on report 0x02: ${msg}`));
+  }
 }
 
 /**
@@ -123,7 +198,7 @@ export async function syncProfileToDevice(
     try {
       await device.sendReport(SAYO_REPORT_ID, metaPkt);
     } catch {
-      onLog(makePacketLog('INFO', null, 'Report ID 0x02 rechazado por el endpoint — usando modo seguro'));
+      onLog(makePacketLog('INFO', null, 'Report ID 0x02 rejected by endpoint — using safe fallback'));
     }
   } else {
     await sleep(90);
@@ -175,7 +250,7 @@ export async function syncProfileToDevice(
   if (!device) {
     await sleep(60);
   }
-  onLog(makePacketLog('RX', buildSayoPacket(0x02, [0x01]), device ? 'ACK desde SayoDevice O3C' : 'OK (Demo simulado)'));
+  onLog(makePacketLog('RX', buildSayoPacket(0x02, [0x01]), device ? 'ACK from SayoDevice O3C' : 'OK (Simulated demo)'));
 }
 
 export async function flashScreenToDevice(
@@ -185,10 +260,16 @@ export async function flashScreenToDevice(
   onLog: (entry: PacketLogEntry) => void
 ): Promise<void> {
   const rgb565 = encodeCanvasToRGB565(canvas);
-  const chunkSize = 56;
+  const chunkSize = 55;
   const totalChunks = Math.ceil(rgb565.length / chunkSize);
 
-  onLog(makePacketLog('TX', buildSayoPacket(0x02, [0x40, 0x00, 0xa0, 0x00, 0x50]), `Inicio flash IPS 160×80 (${rgb565.length} B · ${totalChunks} paquetes)`));
+  onLog(
+    makePacketLog(
+      'TX',
+      buildSayoPacket(0x02, [0x40, 0x00, 0xa0, 0x00, 0x50]),
+      `Start IPS 160×80 flash (${rgb565.length} B · ${totalChunks} packets)`
+    )
+  );
 
   if (device && device.opened) {
     for (let i = 0; i < totalChunks; i++) {
@@ -213,7 +294,13 @@ export async function flashScreenToDevice(
     }
   }
 
-  onLog(makePacketLog('RX', buildSayoPacket(0x02, [0x40, 0x01]), device ? 'Pantalla 160×80 actualizada' : 'Flash simulado completado (100%)'));
+  onLog(
+    makePacketLog(
+      'RX',
+      buildSayoPacket(0x02, [0x40, 0x01]),
+      device ? '160×80 display updated' : 'Simulated flash complete (100%)'
+    )
+  );
 }
 
 function sleep(ms: number): Promise<void> {

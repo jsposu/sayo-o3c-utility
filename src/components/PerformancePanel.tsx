@@ -79,7 +79,7 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
               Actuation &amp; Rapid Trigger
             </h2>
             <p className="mt-0.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
-              SENSORES MAGNÉTICOS HALL-EFFECT // CALIBRADO
+              MAGNETIC HALL-EFFECT SENSORS // CALIBRATED
             </p>
           </div>
 
@@ -96,7 +96,7 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                {s === 'ALL' ? 'Todas' : s}
+                {s === 'ALL' ? 'All' : s}
               </button>
             ))}
           </div>
@@ -236,7 +236,7 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
             className="flex items-center gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-chip)] px-3.5 py-1.5 font-mono text-[11.5px] font-semibold text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-50 transition-colors"
           >
             {saving ? <Zap className="h-3.5 w-3.5 animate-pulse text-[var(--accent)]" /> : <Save className="h-3.5 w-3.5" />}
-            <span>{saving ? 'Sincronizando…' : 'Guardar en O3C'}</span>
+            <span>{saving ? 'Syncing…' : 'Save to O3C'}</span>
           </button>
         </div>
       </div>
@@ -249,7 +249,7 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
               IPS Display 160×80
             </h2>
             <p className="mt-0.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
-              VISTA PREVIA &amp; PERSONALIZACIÓN
+              SCREEN PREVIEW &amp; CUSTOMIZATION
             </p>
           </div>
           <button
@@ -306,7 +306,7 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
           )}
           <span className="relative flex items-center gap-2">
             {flashProgress !== null ? (
-              <>Flasheando IPS 160×80… {flashProgress}%</>
+              <>Flashing IPS 160×80… {flashProgress}%</>
             ) : (
               <>
                 <Check className="h-4 w-4 opacity-0 w-0" />

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DEFAULT_PROFILES } from './data/presets';
 import {
+  attachInputReportListener,
   connectSayoDevice,
   disconnectSayoDevice,
   flashScreenToDevice,
   makePacketLog,
+  probeSayoDevice,
   syncProfileToDevice,
   type WebHidDeviceLike,
 } from './hid/sayoProtocol';
@@ -63,18 +65,30 @@ export function App() {
 
   // WebHID connection & feedback state
   const [device, setDevice] = useState<WebHidDeviceLike | null>(null);
+  const [udevHintVisible, setUdevHintVisible] = useState(false);
   const [packetLog, setPacketLog] = useState<PacketLogEntry[]>([]);
   const [flashProgress, setFlashProgress] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const screenCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const detachListenerRef = useRef<(() => void) | null>(null);
 
   const activeProfile =
     profiles.find((p) => p.id === activeProfileId) || profiles[0];
 
   const { snapshot, pressKey, releaseKey, setManualDepth, resetCounters } =
     useRapidTriggerSim(activeProfile);
+
+  // Cleanup WebHID inputreport listener on unmount
+  useEffect(() => {
+    return () => {
+      if (detachListenerRef.current) {
+        detachListenerRef.current();
+        detachListenerRef.current = null;
+      }
+    };
+  }, []);
 
   // Sync theme attribute to <html>
   useEffect(() => {
@@ -99,7 +113,7 @@ export function App() {
     setToast(msg);
     setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
-    }, 2800);
+    }, 3000);
   }, []);
 
   const appendLog = useCallback((entry: PacketLogEntry) => {
@@ -168,21 +182,37 @@ export function App() {
   const handleConnect = async () => {
     try {
       const dev = await connectSayoDevice();
+      setUdevHintVisible(false);
       setDevice(dev);
-      appendLog(makePacketLog('INFO', null, `Conectado: ${dev.productName || 'SayoDevice O3C'}`));
-      showToast(`Conectado: ${dev.productName || 'SayoDevice O3C'}`);
+
+      if (detachListenerRef.current) detachListenerRef.current();
+      detachListenerRef.current = attachInputReportListener(dev, appendLog);
+
+      appendLog(makePacketLog('INFO', null, `Connected: ${dev.productName || 'SayoDevice O3C'}`));
+      showToast(`Connected: ${dev.productName || 'SayoDevice O3C'}`);
+
+      await probeSayoDevice(dev, appendLog);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Error al conectar por WebHID';
-      appendLog(makePacketLog('INFO', null, msg));
-      showToast(msg);
+      const raw = err instanceof Error ? err.message : 'Failed to connect via WebHID';
+      const isUdev = raw.startsWith('UDEV_PERMISSION:') || /failed to open/i.test(raw);
+      const cleanMsg = raw.replace(/^UDEV_PERMISSION:/, '');
+      if (isUdev) {
+        setUdevHintVisible(true);
+      }
+      appendLog(makePacketLog('INFO', null, cleanMsg));
+      showToast(cleanMsg);
     }
   };
 
   const handleDisconnect = async () => {
+    if (detachListenerRef.current) {
+      detachListenerRef.current();
+      detachListenerRef.current = null;
+    }
     await disconnectSayoDevice(device);
     setDevice(null);
-    appendLog(makePacketLog('INFO', null, 'Dispositivo desconectado (Modo Demo activo)'));
-    showToast('Desconectado — Modo Demo activo');
+    appendLog(makePacketLog('INFO', null, 'Device disconnected (Demo Mode active)'));
+    showToast('Disconnected — Demo Mode active');
   };
 
   const handleSaveProfile = async () => {
@@ -191,8 +221,8 @@ export function App() {
       await syncProfileToDevice(device, activeProfile, appendLog);
       showToast(
         device
-          ? `Perfil "${activeProfile.name}" guardado en el O3C`
-          : `Perfil "${activeProfile.name}" sincronizado (Demo)`
+          ? `Profile "${activeProfile.name}" saved to O3C`
+          : `Profile "${activeProfile.name}" synced (Demo)`
       );
     } finally {
       setSaving(false);
@@ -211,8 +241,8 @@ export function App() {
       );
       showToast(
         device
-          ? 'Pantalla 160×80 flasheada en tu SayoDevice O3C'
-          : 'Flash 160×80 simulado (conecta por USB para escribir)'
+          ? '160×80 display flashed to your SayoDevice O3C'
+          : '160×80 flash simulated (connect via USB to write)'
       );
     } finally {
       setTimeout(() => setFlashProgress(null), 450);
@@ -227,24 +257,24 @@ export function App() {
     a.download = `sayo-o3c-${activeProfile.id}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast(`Perfil "${activeProfile.name}" exportado`);
+    showToast(`Profile "${activeProfile.name}" exported`);
   };
 
   const handleImportJson = (raw: string) => {
     try {
       const parsed = JSON.parse(raw) as Profile;
-      if (!parsed.keys?.K1 || !parsed.screen) throw new Error('Formato inválido');
+      if (!parsed.keys?.K1 || !parsed.screen) throw new Error('Invalid format');
       updateActiveProfile(() => ({ ...parsed, id: activeProfile.id }));
-      showToast(`Perfil "${parsed.name || activeProfile.name}" importado`);
+      showToast(`Profile "${parsed.name || activeProfile.name}" imported`);
     } catch {
-      showToast('No se pudo importar: archivo JSON inválido');
+      showToast('Import failed: invalid JSON file');
     }
   };
 
   const handleResetProfile = () => {
     const def = DEFAULT_PROFILES.find((d) => d.id === activeProfile.id) || DEFAULT_PROFILES[0];
     updateActiveProfile(() => ({ ...def }));
-    showToast(`Perfil "${def.name}" restablecido`);
+    showToast(`Profile "${def.name}" reset`);
   };
 
   const handleUploadCustomPhoto = (url: string) => {
@@ -254,13 +284,13 @@ export function App() {
     } catch {
       // ignore if photo too large for localStorage
     }
-    showToast('Foto personalizada aplicada');
+    showToast('Custom photo applied');
   };
 
   const handleResetCustomPhoto = () => {
     setCustomPhotoUrl(null);
     localStorage.removeItem(STORAGE_PHOTO);
-    showToast('Foto de estudio restaurada');
+    showToast('Studio photo restored');
   };
 
   return (
@@ -280,6 +310,7 @@ export function App() {
         onDisconnect={handleDisconnect}
         packetLog={packetLog}
         onClearLog={() => setPacketLog([])}
+        udevHintVisible={udevHintVisible}
       />
 
       <main className="mx-auto w-full max-w-[1440px] flex-1 px-5 pb-10 lg:px-7">

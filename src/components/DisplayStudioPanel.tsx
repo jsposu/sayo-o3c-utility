@@ -16,12 +16,12 @@ interface DisplayStudioPanelProps {
 }
 
 const TEMPLATES: Array<{ id: ScreenTemplateId; name: string; desc: string }> = [
-  { id: 'stats_hud', name: 'Stats HUD', desc: 'KPS + MAX + Count + gráfica' },
-  { id: 'bongo_cat', name: 'Bongo Cat', desc: 'Pixel art reactivo a K1/K2/K3' },
-  { id: 'minimal_clock', name: 'Minimal Clock', desc: 'Reloj suizo + tag + 8KHz' },
-  { id: 'travel_bars', name: 'Travel Bars', desc: 'Barras mm en tiempo real' },
-  { id: 'pulse_wave', name: 'Pulse Wave', desc: 'Ecualizador de ritmo' },
-  { id: 'custom_image', name: 'Imagen / GIF', desc: 'Sube PNG, JPG o GIF' },
+  { id: 'stats_hud', name: 'Stats HUD', desc: 'KPS + MAX + Count + live graph' },
+  { id: 'bongo_cat', name: 'Bongo Cat', desc: 'Original reactive Sayo Bongo Cat' },
+  { id: 'minimal_clock', name: 'Minimal Clock', desc: 'Swiss clock + tag + 8KHz' },
+  { id: 'travel_bars', name: 'Travel Bars', desc: 'Real-time mm travel meters' },
+  { id: 'pulse_wave', name: 'Pulse Wave', desc: 'Rhythm equalizer bars' },
+  { id: 'custom_image', name: 'Image / GIF', desc: 'Upload PNG, JPG, or GIF' },
 ];
 
 export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
@@ -68,7 +68,7 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
         <div>
           <h2 className="text-[19px] font-semibold tracking-tight">Display Studio — 160×80 IPS</h2>
           <p className="mt-0.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
-            0.96&quot; COLOR NATIVO // RGB565 (25,600 BYTES)
+            0.96&quot; NATIVE COLOR // RGB565 (25,600 BYTES)
           </p>
         </div>
         <div className="flex items-center gap-1.5">
@@ -110,7 +110,7 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
       {/* Template grid */}
       <div>
         <div className="mb-2.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
-          Plantillas integradas
+          Built-in Templates
         </div>
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
           {TEMPLATES.map((tpl) => {
@@ -141,7 +141,7 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
       <div className="grid gap-4 border-t border-[var(--border)] pt-5 sm:grid-cols-2">
         <div>
           <label htmlFor="gamer-tag" className="mb-1.5 block font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
-            Gamer Tag / Texto
+            Gamer Tag / Text
           </label>
           <input
             id="gamer-tag"
@@ -155,7 +155,7 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
 
         <div>
           <span className="mb-1.5 block font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
-            Color de acento IPS
+            IPS Accent Color
           </span>
           <div className="flex items-center gap-2 pt-1">
             {ACCENT_SWATCHES.map((sw) => (
@@ -178,7 +178,7 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
       <div className="grid gap-4 sm:grid-cols-2 items-center">
         <div>
           <div className="mb-1.5 flex items-center justify-between font-mono text-[11px]">
-            <span className="text-[var(--text-muted)] uppercase tracking-wider">Brillo IPS</span>
+            <span className="text-[var(--text-muted)] uppercase tracking-wider">IPS Brightness</span>
             <span className="text-[var(--text-primary)] font-medium">{screen.brightness}%</span>
           </div>
           <input
@@ -199,7 +199,7 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
             className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-card-subtle)] px-3 py-2 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors"
           >
             <Upload className="h-3.5 w-3.5" />
-            <span>Subir PNG / GIF</span>
+            <span>Upload PNG / GIF</span>
           </button>
           <input
             ref={fileRef}
@@ -232,7 +232,7 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
             <span className="absolute inset-y-0 left-0 bg-black/20" style={{ width: `${flashProgress}%` }} />
           )}
           <Zap className="relative h-4 w-4" />
-          <span className="relative">{flashProgress !== null ? `Flasheando… ${flashProgress}%` : 'Flash Screen'}</span>
+          <span className="relative">{flashProgress !== null ? `Flashing… ${flashProgress}%` : 'Flash Screen'}</span>
         </button>
 
         <button

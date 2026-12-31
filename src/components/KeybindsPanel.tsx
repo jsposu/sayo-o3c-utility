@@ -71,9 +71,9 @@ export const KeybindsPanel: React.FC<KeybindsPanelProps> = ({
       {/* Keys K1-K3 */}
       <div className="studio-card rounded-2xl p-6 space-y-5">
         <div>
-          <h2 className="text-[19px] font-semibold tracking-tight">Keybinds — Teclas magnéticas</h2>
+          <h2 className="text-[19px] font-semibold tracking-tight">Keybinds — Magnetic Switches</h2>
           <p className="mt-0.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
-            CLIC EN UNA TECLA Y PULSA LA NUEVA ASIGNACIÓN
+            CLICK A KEY AND PRESS THE NEW BINDING
           </p>
         </div>
 
@@ -97,7 +97,7 @@ export const KeybindsPanel: React.FC<KeybindsPanelProps> = ({
                   {isRec ? '…' : k.label}
                 </span>
                 <span className="mt-1 font-mono text-[10px] text-[var(--text-muted)]">
-                  {isRec ? 'Pulsa tecla' : k.binding}
+                  {isRec ? 'Press key' : k.binding}
                 </span>
               </button>
             );
@@ -128,9 +128,9 @@ export const KeybindsPanel: React.FC<KeybindsPanelProps> = ({
       <div className="studio-card rounded-2xl p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-[17px] font-semibold tracking-tight">Perilla rotativa (Knob)</h2>
+            <h2 className="text-[17px] font-semibold tracking-tight">Rotary Knob</h2>
             <p className="mt-0.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
-              ENCODER CON CLIC
+              CLICKABLE ENCODER
             </p>
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -149,9 +149,9 @@ export const KeybindsPanel: React.FC<KeybindsPanelProps> = ({
 
         <div className="grid gap-3 sm:grid-cols-3">
           {([
-            ['rotateLeft', 'Girar izquierda'],
-            ['rotateRight', 'Girar derecha'],
-            ['press', 'Clic central'],
+            ['rotateLeft', 'Rotate Left'],
+            ['rotateRight', 'Rotate Right'],
+            ['press', 'Center Click'],
           ] as const).map(([field, label]) => (
             <div key={field}>
               <label className="mb-1 block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
@@ -176,7 +176,7 @@ export const KeybindsPanel: React.FC<KeybindsPanelProps> = ({
       {/* Profile Management */}
       <div className="studio-card rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <span className="font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">Perfil:</span>
+          <span className="font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">Profile:</span>
           <input
             type="text"
             value={profile.name}
@@ -191,10 +191,10 @@ export const KeybindsPanel: React.FC<KeybindsPanelProps> = ({
             onClick={onExportJson}
             className="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-chip)] px-3 py-1.5 font-mono text-[11px] hover:border-[var(--border-strong)]"
           >
-            <Download className="h-3.5 w-3.5" /> Exportar JSON
+            <Download className="h-3.5 w-3.5" /> Export JSON
           </button>
           <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-chip)] px-3 py-1.5 font-mono text-[11px] hover:border-[var(--border-strong)]">
-            <Upload className="h-3.5 w-3.5" /> Importar JSON
+            <Upload className="h-3.5 w-3.5" /> Import JSON
             <input
               type="file"
               accept="application/json"

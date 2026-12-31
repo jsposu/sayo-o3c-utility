@@ -8,11 +8,11 @@ interface RgbPanelProps {
 }
 
 const MODES: Array<{ id: RgbMode; label: string }> = [
-  { id: 'static', label: 'Estático' },
-  { id: 'reactive', label: 'Reactivo' },
-  { id: 'breathing', label: 'Respiración' },
-  { id: 'rainbow', label: 'Arcoíris' },
-  { id: 'off', label: 'Apagado' },
+  { id: 'static', label: 'Static' },
+  { id: 'reactive', label: 'Reactive' },
+  { id: 'breathing', label: 'Breathing' },
+  { id: 'rainbow', label: 'Rainbow' },
+  { id: 'off', label: 'Off' },
 ];
 
 export const RgbPanel: React.FC<RgbPanelProps> = ({ profile, onUpdateRgb }) => {
@@ -23,14 +23,14 @@ export const RgbPanel: React.FC<RgbPanelProps> = ({ profile, onUpdateRgb }) => {
       <div>
         <h2 className="text-[19px] font-semibold tracking-tight">RGB Lighting</h2>
         <p className="mt-0.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
-          RETROILUMINACIÓN BAJO KEYCAPS K1 · K2 · K3
+          UNDER-KEYCAP BACKLIGHT K1 · K2 · K3
         </p>
       </div>
 
       {/* Mode chips */}
       <div>
         <span className="mb-2 block font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
-          Modo
+          Mode
         </span>
         <div className="flex flex-wrap gap-2">
           {MODES.map((m) => {
@@ -90,7 +90,7 @@ export const RgbPanel: React.FC<RgbPanelProps> = ({ profile, onUpdateRgb }) => {
       {/* Sliders */}
       <div className="space-y-5 border-t border-[var(--border)] pt-5">
         <div className="grid grid-cols-[96px_1fr_52px] items-center gap-3">
-          <span className="text-[13.5px] text-[var(--text-secondary)]">Brillo</span>
+          <span className="text-[13.5px] text-[var(--text-secondary)]">Brightness</span>
           <input
             type="range"
             min={0}
@@ -105,7 +105,7 @@ export const RgbPanel: React.FC<RgbPanelProps> = ({ profile, onUpdateRgb }) => {
         </div>
 
         <div className="grid grid-cols-[96px_1fr_52px] items-center gap-3">
-          <span className="text-[13.5px] text-[var(--text-secondary)]">Velocidad</span>
+          <span className="text-[13.5px] text-[var(--text-secondary)]">Speed</span>
           <input
             type="range"
             min={1}
@@ -121,7 +121,7 @@ export const RgbPanel: React.FC<RgbPanelProps> = ({ profile, onUpdateRgb }) => {
       </div>
 
       <p className="rounded-lg border border-[var(--border)] bg-[var(--bg-card-subtle)] p-3 text-[11.5px] text-[var(--text-muted)]">
-        La luz se refleja en vivo alrededor de las 3 teclas físicas del SayoDevice O3C negro en el escenario principal. En modo <strong className="text-[var(--text-primary)]">Reactivo</strong>, presiona Z, X o C para ver el pulso instantáneo.
+        Lighting updates live around the 3 physical keys of the black SayoDevice O3C on the main stage. In <strong className="text-[var(--text-primary)]">Reactive</strong> mode, press Z, X, or C to see the instant pulse.
       </p>
     </div>
   );

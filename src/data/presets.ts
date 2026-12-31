@@ -267,7 +267,7 @@ export const KEYBIND_PRESETS: Array<{
   },
   {
     id: 'edit',
-    name: 'Edición',
+    name: 'Editing',
     desc: 'Undo · Copy · Paste',
     keys: { K1: ['Ctrl+Z', 'UNDO'], K2: ['Ctrl+C', 'COPY'], K3: ['Ctrl+V', 'PASTE'] },
   },
@@ -282,7 +282,7 @@ export const KEYBIND_PRESETS: Array<{
 export const KNOB_PRESETS: Array<{ id: string; name: string; knob: KnobConfig }> = [
   {
     id: 'volume',
-    name: 'Volumen',
+    name: 'Volume',
     knob: { rotateLeft: 'Vol -', rotateRight: 'Vol +', press: 'Mute' },
   },
   {
