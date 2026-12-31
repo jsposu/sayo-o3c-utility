@@ -1,9 +1,7 @@
 import type { KeyConfig, KeyId, PacketLogEntry, PollingRate, Profile, RgbConfig, ScreenConfig } from '../types';
 import {
   extractGifFramesIfAnimated,
-  renderPulseWaveLoopFrame,
   renderScreensaverFrame,
-  renderStatsHudFlashBg,
   SS_H,
   SS_W,
 } from '../utils/screensaverRenderer';
@@ -1439,12 +1437,11 @@ export class SayoClient {
   }
 
   /**
-   * Saves BOTH Main Screen (`CMD 0x22`, animated/live 60 FPS) AND anti-burn-in Nature Screensaver
-   * (`CMD 0x23`) + Idle Timeout (`CMD 0x03`) permanently into O3C flash!
+   * Saves BOTH Main Screen (`CMD 0x22`, official native O3C layouts or uploaded Image/GIF)
+   * AND anti-burn-in Nature Screensaver (`CMD 0x23`) + Idle Timeout (`CMD 0x03`) to O3C flash!
    */
   async savePermanentScreen(
     screen: ScreenConfig,
-    profile: Profile,
     canvas?: HTMLCanvasElement | null,
     onProgress?: (pct: number) => void
   ): Promise<void> {
@@ -1473,47 +1470,16 @@ export class SayoClient {
         mainLayers[3] = buildCounterLayer(0, 0, 62, 0x0000, sz);
         mainLayers[4] = buildCounterLayer(1, 56, 62, 0x0000, sz);
         mainLayers[5] = buildCounterLayer(2, 112, 62, 0x0000, sz);
-      } else if (screen.template === 'minimal_clock') {
-        mainLayers[0] = buildClearLayer(0x0000, sz);
-        mainLayers[1] = buildAsciiLayer(tag, 12, 4, accent565, sz);
-        mainLayers[2] = buildWidgetLayer(0, 6, 8, 24, accent565, 0x0000, 1, sz); // Native clock
-      } else if (screen.template === 'travel_bars') {
+      } else if (screen.template === 'key_press') {
         mainLayers[0] = buildClearLayer(0x0000, sz);
         mainLayers[1] = buildAsciiLayer(tag, 12, 2, accent565, sz);
-        mainLayers[2] = buildWidgetLayer(0, 1, 19, 20, accent565, 0x0000, 1, sz);
-        mainLayers[3] = buildWidgetLayer(1, 1, 69, 20, accent565, 0x0000, 1, sz);
-        mainLayers[4] = buildWidgetLayer(2, 1, 119, 20, accent565, 0x0000, 1, sz);
-        mainLayers[5] = buildCounterLayer(0, 0, 60, accent565, sz);
-        mainLayers[6] = buildCounterLayer(1, 56, 60, accent565, sz);
-        mainLayers[7] = buildCounterLayer(2, 112, 60, accent565, sz);
-      } else if (screen.template === 'stats_hud') {
-        // Custom Swiss HUD background + LIVE 60 FPS native pressure bars & counters on top!
-        const { canvas: bgC, ctx: bgCtx } = makeOffscreenCanvas();
-        renderStatsHudFlashBg(bgCtx, profile);
-        const bgAsset = encodeSayoCompressedAsset([encodeCanvasToDisplay565(bgC, order)]);
-        assets.push(bgAsset);
-        mainLayers[0] = buildPictureLayer(0, 0, 0, sz);
-        mainLayers[1] = buildAsciiLayer(tag, 10, 4, accent565, sz);
-        mainLayers[2] = buildWidgetLayer(0, 1, 19, 20, accent565, 0x0000, 1, sz);
+        mainLayers[2] = buildWidgetLayer(0, 1, 19, 20, accent565, 0x0000, 1, sz); // Native vertical pressure
         mainLayers[3] = buildWidgetLayer(1, 1, 69, 20, accent565, 0x0000, 1, sz);
         mainLayers[4] = buildWidgetLayer(2, 1, 119, 20, accent565, 0x0000, 1, sz);
         mainLayers[5] = buildCounterLayer(0, 0, 62, accent565, sz);
         mainLayers[6] = buildCounterLayer(1, 56, 62, accent565, sz);
         mainLayers[7] = buildCounterLayer(2, 112, 62, accent565, sz);
-      } else if (screen.template === 'pulse_wave') {
-        // Seamless 16-frame looping equalizer animation compressed via type=6 RLE!
-        const { canvas: animC, ctx: animCtx } = makeOffscreenCanvas();
-        const frames: Uint8Array[] = [];
-        const total = 16;
-        for (let i = 0; i < total; i++) {
-          renderPulseWaveLoopFrame(animCtx, profile, i / total);
-          frames.push(encodeCanvasToDisplay565(animC, order));
-        }
-        const waveAsset = encodeSayoCompressedAsset(frames, 85);
-        assets.push(waveAsset);
-        mainLayers[0] = buildPictureLayer(0, 0, 0, sz);
-        mainLayers[1] = buildAsciiLayer(tag, 10, 4, accent565, sz);
-      } else {
+      } else if (screen.template === 'custom_image') {
         // custom_image: decode animated GIF if applicable, else encode current canvas
         let mainAsset: Uint8Array | null = null;
         if (screen.customImageDataUrl) {
@@ -1536,6 +1502,14 @@ export class SayoClient {
         }
         assets.push(mainAsset);
         mainLayers[0] = buildPictureLayer(0, 0, 0, sz);
+      } else {
+        // sayo_native: pure onboard factory SayoDevice O3C key display interface
+        mainLayers[0] = buildClearLayer(0x0000, sz);
+        mainLayers[1] = buildWidgetLayer(0, 5, 0, 0, accent565, 0x0000, 1, sz); // Native Key Display widget
+        mainLayers[2] = buildAsciiLayer(tag, 4, 2, accent565, sz);
+        mainLayers[3] = buildCounterLayer(0, 0, 62, 0xffff, sz);
+        mainLayers[4] = buildCounterLayer(1, 56, 62, 0xffff, sz);
+        mainLayers[5] = buildCounterLayer(2, 112, 62, 0xffff, sz);
       }
 
       // --- 2. Build Anti-Burn-In Nature Screensaver (CMD 0x23 ScreenSleep) ---

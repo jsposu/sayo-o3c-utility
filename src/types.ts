@@ -32,11 +32,9 @@ export interface KnobConfig {
 }
 
 export type ScreenTemplateId =
-  | 'stats_hud'
+  | 'sayo_native'
+  | 'key_press'
   | 'bongo_cat'
-  | 'minimal_clock'
-  | 'travel_bars'
-  | 'pulse_wave'
   | 'custom_image';
 
 export interface ScreenConfig {
@@ -91,6 +89,7 @@ export interface KeyTelemetry {
 
 export interface TelemetrySnapshot {
   keys: Record<KeyId, KeyTelemetry>;
+  counts: Record<KeyId, number>;
   kps: number;
   maxKps: number;
   totalCount: number;

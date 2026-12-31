@@ -23,11 +23,9 @@ interface DisplayStudioPanelProps {
 }
 
 const TEMPLATES: Array<{ id: ScreenTemplateId; name: string; desc: string }> = [
-  { id: 'stats_hud', name: 'Stats HUD', desc: 'Live 60 FPS bars + Swiss HUD frame' },
-  { id: 'bongo_cat', name: 'Bongo Cat', desc: 'Live 60 FPS reactive Bongo Cat' },
-  { id: 'minimal_clock', name: 'Minimal Clock', desc: 'Live native clock + gamer tag' },
-  { id: 'travel_bars', name: 'Travel Bars', desc: 'Live 60 FPS mm travel meters' },
-  { id: 'pulse_wave', name: 'Pulse Wave', desc: '16-frame looping wave animation' },
+  { id: 'sayo_native', name: 'SayoDevice Native', desc: 'Original O3C factory key interface' },
+  { id: 'key_press', name: 'Key Press Bars', desc: 'Native 60 FPS vertical key pressure' },
+  { id: 'bongo_cat', name: 'Bongo Cat', desc: 'Original 60 FPS reactive Bongo Cat' },
   { id: 'custom_image', name: 'Image / GIF', desc: 'Upload PNG, JPG, or animated GIF' },
 ];
 
@@ -166,7 +164,7 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
             <div className="mb-2.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
               Nature Anti Burn-In Themes (Pure Black)
             </div>
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+            <div className="grid grid-cols-2 gap-2.5">
               {SCREENSAVER_LIST.map((ss) => {
                 const active = activeScreensaver === ss.id;
                 return (
@@ -228,7 +226,7 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
         <div className="mb-2.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
           Built-in Templates
         </div>
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+        <div className="grid grid-cols-2 gap-2.5">
           {TEMPLATES.map((tpl) => {
             const active = screen.template === tpl.id;
             return (

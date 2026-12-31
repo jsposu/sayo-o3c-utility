@@ -75,85 +75,76 @@ function drawPixelText(
   }
 }
 
-function drawStatsHud(
+/**
+ * Authentic factory SayoDevice O3C key-display interface on pure black (#000000):
+ * Top gamer tag + KPS, 3 keycap status boxes with live analog depth meter, and 3 key counters.
+ */
+function drawSayoNative(
   ctx: CanvasRenderingContext2D,
   profile: Profile,
-  telemetry: TelemetrySnapshot,
-  timeMs: number
+  telemetry: TelemetrySnapshot
 ) {
   const accent = profile.screen.accentColor || '#FF4D00';
-  ctx.fillStyle = '#0D1014';
+  ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
 
-  // Subtle horizontal scanlines
-  ctx.fillStyle = 'rgba(255,255,255,0.025)';
-  for (let y = 0; y < SCREEN_H; y += 2) {
-    ctx.fillRect(0, y, SCREEN_W, 1);
-  }
+  // Header row (Gamer Tag + live KPS)
+  const tag = (profile.screen.gamerTag || 'SAYO // O3C').slice(0, 14);
+  drawPixelText(ctx, tag, 6, 4, accent, 1);
+  const kpsStr = `KPS ${Math.round(telemetry.kps)}`;
+  drawPixelText(ctx, kpsStr, SCREEN_W - kpsStr.length * 4 - 4, 4, '#E4E4E7', 1);
 
-  // Left stats text (crisp Swiss monospace look)
-  const kps = Math.round(telemetry.kps);
-  const max = Math.round(telemetry.maxKps);
-  const count = telemetry.totalCount.toLocaleString('en-US');
+  ctx.fillStyle = '#27272A';
+  ctx.fillRect(4, 14, SCREEN_W - 8, 1);
 
-  drawPixelText(ctx, 'KPS:', 7, 13, '#A1A8B3', 2);
-  drawPixelText(ctx, String(kps).padStart(2, '0'), 42, 13, accent, 2);
+  const ids: KeyId[] = ['K1', 'K2', 'K3'];
+  const boxW = 44;
+  const boxH = 36;
+  const gap = 8;
+  const startX = 6;
+  const topY = 19;
 
-  drawPixelText(ctx, 'MAX:', 7, 33, '#A1A8B3', 2);
-  drawPixelText(ctx, String(max).padStart(2, '0'), 42, 33, accent, 2);
+  ids.forEach((id, i) => {
+    const x = startX + i * (boxW + gap);
+    const t = telemetry.keys[id];
+    const cfg = profile.keys[id];
+    const lbl = (cfg.label || id).slice(0, 4).toUpperCase();
 
-  drawPixelText(ctx, 'COUNT:', 7, 55, '#A1A8B3', 2);
-  drawPixelText(ctx, count, 56, 55, '#F4F4F2', 2);
+    // Key box fill & border
+    ctx.fillStyle = t.pressed ? accent : '#0A0C0F';
+    ctx.fillRect(x, topY, boxW, boxH);
+    ctx.strokeStyle = t.pressed ? accent : '#52525B';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, topY + 0.5, boxW - 1, boxH - 1);
 
-  // Right live sparkline area graph
-  const gx = 78;
-  const gy = 8;
-  const gw = 75;
-  const gh = 36;
+    // Centered key label
+    const scale = lbl.length <= 2 ? 2 : 1;
+    const textW = lbl.length * 4 * scale - scale;
+    const textH = 5 * scale;
+    const tx = x + Math.round((boxW - textW) / 2);
+    const ty = topY + Math.round((boxH - 6 - textH) / 2);
+    drawPixelText(ctx, lbl, tx, ty, t.pressed ? '#000000' : '#FFFFFF', scale);
 
-  // Gentle grid inside graph
-  ctx.fillStyle = 'rgba(255,255,255,0.05)';
-  for (let i = 0; i <= 4; i++) {
-    ctx.fillRect(gx, gy + Math.round((gh / 4) * i), gw, 1);
-  }
+    // Slim analog travel bar along the bottom edge of the key box
+    const meterW = boxW - 6;
+    const fillW = Math.max(0, Math.min(meterW, Math.round((t.depthMm / 4.0) * meterW)));
+    ctx.fillStyle = t.pressed ? 'rgba(0,0,0,0.35)' : '#1E293B';
+    ctx.fillRect(x + 3, topY + boxH - 5, meterW, 2);
+    ctx.fillStyle = t.pressed ? '#FFFFFF' : accent;
+    ctx.fillRect(x + 3, topY + boxH - 5, fillW, 2);
 
-  const hist = telemetry.kpsHistory;
-  const maxScale = Math.max(18, max + 4);
-  const stepX = gw / Math.max(1, hist.length - 1);
-
-  ctx.beginPath();
-  ctx.moveTo(gx, gy + gh);
-  for (let i = 0; i < hist.length; i++) {
-    const idleWave = kps === 0 && max === 0 ? 3 + Math.sin(timeMs / 450 + i * 0.45) * 1.8 : 0;
-    const val = Math.min(maxScale, hist[i] + idleWave);
-    const px = gx + i * stepX;
-    const py = gy + gh - (val / maxScale) * (gh - 4);
-    ctx.lineTo(px, py);
-  }
-  ctx.lineTo(gx + gw, gy + gh);
-  ctx.closePath();
-  ctx.fillStyle = 'rgba(255,255,255,0.16)';
-  ctx.fill();
-
-  ctx.beginPath();
-  for (let i = 0; i < hist.length; i++) {
-    const idleWave = kps === 0 && max === 0 ? 3 + Math.sin(timeMs / 450 + i * 0.45) * 1.8 : 0;
-    const val = Math.min(maxScale, hist[i] + idleWave);
-    const px = gx + i * stepX;
-    const py = gy + gh - (val / maxScale) * (gh - 4);
-    if (i === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
-  }
-  ctx.strokeStyle = accent;
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  // Bottom border subtle accent line
-  ctx.fillStyle = 'rgba(255,255,255,0.08)';
-  ctx.fillRect(7, 48, SCREEN_W - 14, 1);
-
-  // Corner polling badge
-  drawPixelText(ctx, profile.pollingRate === 8000 ? '8K' : profile.pollingRate === 4000 ? '4K' : '1K', 142, 6, '#64748B', 1);
+    // 5-digit tabular per-key counter directly below box
+    const cntStr = String(telemetry.counts?.[id] ?? 0).padStart(5, '0');
+    const cntW = cntStr.length * 4 - 1;
+    drawPixelText(
+      ctx,
+      cntStr,
+      x + Math.round((boxW - cntW) / 2),
+      64,
+      t.pressed ? accent : '#E4E4E7',
+      1
+    );
+  });
 }
 
 function drawPaw(
@@ -376,111 +367,60 @@ function drawBongoCat(
   ctx.restore();
 }
 
-function drawMinimalClock(
+/**
+ * Default SayoDevice vertical key-pressure animation (matches native Widget #1 + counters).
+ */
+function drawKeyPress(
   ctx: CanvasRenderingContext2D,
   profile: Profile,
   telemetry: TelemetrySnapshot
 ) {
   const accent = profile.screen.accentColor || '#FF4D00';
-  ctx.fillStyle = '#09090B';
+  ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
 
-  // Swiss corner brackets
-  ctx.fillStyle = accent;
-  ctx.fillRect(4, 4, 8, 2);
-  ctx.fillRect(4, 4, 2, 8);
-  ctx.fillRect(SCREEN_W - 12, SCREEN_H - 6, 8, 2);
-  ctx.fillRect(SCREEN_W - 6, SCREEN_H - 12, 2, 8);
-
-  const now = new Date();
-  const hh = String(now.getHours()).padStart(2, '0');
-  const mm = String(now.getMinutes()).padStart(2, '0');
-  const ss = String(now.getSeconds()).padStart(2, '0');
-
-  drawPixelText(ctx, profile.screen.gamerTag || 'SAYO // O3C', 12, 11, '#71717A', 1);
-  drawPixelText(ctx, `${hh}:${mm}`, 14, 26, '#FAFAFA', 4);
-  drawPixelText(ctx, ss, 116, 36, accent, 2);
-
-  ctx.fillStyle = '#27272A';
-  ctx.fillRect(12, 57, SCREEN_W - 24, 1);
-
-  drawPixelText(ctx, profile.name.toUpperCase(), 12, 64, '#A1A1AA', 1);
-  drawPixelText(ctx, `KPS ${Math.round(telemetry.kps)}`, 68, 64, accent, 1);
-  drawPixelText(ctx, `${profile.pollingRate / 1000}KHZ`, 122, 64, '#71717A', 1);
-}
-
-function drawTravelBars(
-  ctx: CanvasRenderingContext2D,
-  profile: Profile,
-  telemetry: TelemetrySnapshot
-) {
-  const accent = profile.screen.accentColor || '#FF4D00';
-  ctx.fillStyle = '#0B0D10';
-  ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
+  const tag = (profile.screen.gamerTag || 'SAYO // O3C').slice(0, 14);
+  drawPixelText(ctx, tag, 12, 4, accent, 1);
 
   const ids: KeyId[] = ['K1', 'K2', 'K3'];
-  const barW = 38;
-  const gap = 11;
+  const barW = 36;
+  const gap = 14;
   const startX = 12;
-  const topY = 14;
-  const barH = 48;
-
-  drawPixelText(ctx, 'RT MONITOR', 12, 5, '#64748B', 1);
-  drawPixelText(ctx, `KPS ${Math.round(telemetry.kps)}`, 112, 5, accent, 1);
+  const topY = 16;
+  const barH = 42;
 
   ids.forEach((id, i) => {
     const x = startX + i * (barW + gap);
     const t = telemetry.keys[id];
     const cfg = profile.keys[id];
 
-    ctx.fillStyle = '#181C23';
+    ctx.fillStyle = '#111318';
     ctx.fillRect(x, topY, barW, barH);
-    ctx.strokeStyle = t.pressed ? accent : '#2C3440';
+    ctx.strokeStyle = t.pressed ? accent : '#3F3F46';
     ctx.lineWidth = 1;
     ctx.strokeRect(x + 0.5, topY + 0.5, barW - 1, barH - 1);
 
     const fillPx = Math.max(0, Math.min(barH - 2, Math.round((t.depthMm / 4.0) * (barH - 2))));
-    ctx.fillStyle = t.pressed ? accent : '#94A3B8';
+    ctx.fillStyle = t.pressed ? accent : '#A1A1AA';
     ctx.fillRect(x + 1, topY + barH - 1 - fillPx, barW - 2, fillPx);
 
-    // Actuation line
+    // Actuation threshold marker
     const actY = topY + Math.round((cfg.actuationMm / 4.0) * (barH - 2));
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(x, actY, barW, 1);
 
-    drawPixelText(ctx, `${id} ${t.depthMm.toFixed(1)}`, x + 2, topY + barH + 5, t.pressed ? accent : '#A1A1AA', 1);
+    // Live per-key counter directly below bar
+    const cntStr = String(telemetry.counts?.[id] ?? 0).padStart(5, '0');
+    const cntW = cntStr.length * 4 - 1;
+    drawPixelText(
+      ctx,
+      cntStr,
+      x + Math.round((barW - cntW) / 2),
+      topY + barH + 6,
+      t.pressed ? accent : '#E4E4E7',
+      1
+    );
   });
-}
-
-function drawPulseWave(
-  ctx: CanvasRenderingContext2D,
-  profile: Profile,
-  telemetry: TelemetrySnapshot,
-  timeMs: number
-) {
-  const accent = profile.screen.accentColor || '#FF4D00';
-  ctx.fillStyle = '#090B0E';
-  ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
-
-  const energy = Math.min(1, telemetry.kps / 16 + (telemetry.keys.K1.pressed || telemetry.keys.K2.pressed || telemetry.keys.K3.pressed ? 0.45 : 0));
-  const bars = 16;
-  const bw = 6;
-  const gap = 3;
-  const startX = 9;
-
-  for (let i = 0; i < bars; i++) {
-    const wave = Math.abs(Math.sin(timeMs / (240 - energy * 120) + i * 0.55));
-    const h = Math.max(4, Math.round((0.18 + wave * 0.82) * (20 + energy * 40)));
-    const x = startX + i * (bw + gap);
-    const y = 66 - h;
-    ctx.fillStyle = i % 3 === 0 ? accent : '#E4E4E7';
-    ctx.fillRect(x, y, bw, h);
-    ctx.fillStyle = accent;
-    ctx.fillRect(x, y - 3, bw, 2);
-  }
-
-  drawPixelText(ctx, profile.screen.gamerTag || 'SAYO // O3C', 9, 6, '#94A3B8', 1);
-  drawPixelText(ctx, `${Math.round(telemetry.kps)} KPS`, 112, 6, accent, 1);
 }
 
 export function renderScreenFrame(
@@ -499,20 +439,11 @@ export function renderScreenFrame(
   }
 
   switch (profile.screen.template) {
-    case 'stats_hud':
-      drawStatsHud(ctx, profile, telemetry, timeMs);
+    case 'key_press':
+      drawKeyPress(ctx, profile, telemetry);
       break;
     case 'bongo_cat':
       drawBongoCat(ctx, profile, telemetry, timeMs);
-      break;
-    case 'minimal_clock':
-      drawMinimalClock(ctx, profile, telemetry);
-      break;
-    case 'travel_bars':
-      drawTravelBars(ctx, profile, telemetry);
-      break;
-    case 'pulse_wave':
-      drawPulseWave(ctx, profile, telemetry, timeMs);
       break;
     case 'custom_image':
       ctx.fillStyle = '#09090B';
@@ -547,6 +478,10 @@ export function renderScreenFrame(
         drawPixelText(ctx, 'NO IMAGE LOADED', 34, 30, '#71717A', 1);
         drawPixelText(ctx, 'UPLOAD PNG / GIF', 30, 44, profile.screen.accentColor || '#FF4D00', 1);
       }
+      break;
+    case 'sayo_native':
+    default:
+      drawSayoNative(ctx, profile, telemetry);
       break;
   }
 

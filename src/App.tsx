@@ -35,6 +35,14 @@ const STORAGE_PHOTO = 'sayo_o3c_custom_photo_v1';
 
 type DirtySection = 'Keys' | 'Keybinds' | 'RGB' | 'Display';
 
+function migrateTemplate(tpl?: string): Profile['screen']['template'] {
+  if (tpl === 'bongo_cat' || tpl === 'custom_image' || tpl === 'sayo_native' || tpl === 'key_press') {
+    return tpl;
+  }
+  if (tpl === 'travel_bars') return 'key_press';
+  return 'sayo_native';
+}
+
 function loadProfiles(): Profile[] {
   try {
     const raw = localStorage.getItem(STORAGE_PROFILES);
@@ -45,6 +53,7 @@ function loadProfiles(): Profile[] {
           ...p,
           screen: {
             ...p.screen,
+            template: migrateTemplate(p.screen?.template),
             screensaver: p.screen?.screensaver || 'snowfall',
             sleepTimeoutMin: p.screen?.sleepTimeoutMin ?? 2,
           },
@@ -491,7 +500,6 @@ export function App() {
         setSaveScreenProgress(1);
         await client.savePermanentScreen(
           activeProfile.screen,
-          activeProfile,
           screenCanvasRef.current,
           (pct) => setSaveScreenProgress(pct)
         );
@@ -565,7 +573,6 @@ export function App() {
     try {
       await client.savePermanentScreen(
         activeProfile.screen,
-        activeProfile,
         screenCanvasRef.current,
         (pct) => setSaveScreenProgress(pct)
       );

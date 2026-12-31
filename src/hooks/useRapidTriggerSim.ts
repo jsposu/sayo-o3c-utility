@@ -103,7 +103,8 @@ export function useRapidTriggerSim(
   const pressLatchUntilRef = useRef<Record<KeyId, number>>({ K1: 0, K2: 0, K3: 0 });
   const logicalPressedRef = useRef<Record<KeyId, boolean>>({ K1: false, K2: false, K3: false });
   const pressTimesRef = useRef<number[]>([]);
-  const totalCountRef = useRef<number>(12840);
+  const keyCountsRef = useRef<Record<KeyId, number>>({ K1: 0, K2: 0, K3: 0 });
+  const totalCountRef = useRef<number>(0);
   const maxKpsRef = useRef<number>(0);
   const historyRef = useRef<number[]>(Array(32).fill(0));
   const lastHistTickRef = useRef<number>(performance.now());
@@ -114,9 +115,10 @@ export function useRapidTriggerSim(
       K2: initialKeyTelemetry(),
       K3: initialKeyTelemetry(),
     },
+    counts: { K1: 0, K2: 0, K3: 0 },
     kps: 0,
     maxKps: 0,
-    totalCount: 12840,
+    totalCount: 0,
     kpsHistory: Array(32).fill(0),
   });
 
@@ -138,6 +140,7 @@ export function useRapidTriggerSim(
 
   const resetCounters = useCallback(() => {
     pressTimesRef.current = [];
+    keyCountsRef.current = { K1: 0, K2: 0, K3: 0 };
     totalCountRef.current = 0;
     maxKpsRef.current = 0;
     historyRef.current = Array(32).fill(0);
@@ -233,6 +236,7 @@ export function useRapidTriggerSim(
 
         if (rawPressed && !wasLogicalPressed) {
           pressTimesRef.current.push(now);
+          keyCountsRef.current[id] += 1;
           totalCountRef.current += 1;
           // 130 ms visual press latch so rapid taps always appear on physical screen streams!
           pressLatchUntilRef.current[id] = now + 130;
@@ -280,6 +284,7 @@ export function useRapidTriggerSim(
             K2: { ...keys.K2 },
             K3: { ...keys.K3 },
           },
+          counts: { ...keyCountsRef.current },
           kps,
           maxKps: maxKpsRef.current,
           totalCount: totalCountRef.current,

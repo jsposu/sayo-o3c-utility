@@ -46,7 +46,7 @@ export const DEFAULT_PROFILES: Profile[] = [
       press: 'Mute',
     },
     screen: {
-      template: 'stats_hud',
+      template: 'sayo_native',
       gamerTag: 'SAYO // O3C',
       accentColor: '#FF4D00',
       colorOrder: 'rgb565',
@@ -110,7 +110,7 @@ export const DEFAULT_PROFILES: Profile[] = [
       press: 'Play/Pause',
     },
     screen: {
-      template: 'travel_bars',
+      template: 'key_press',
       gamerTag: 'GD // 8K',
       accentColor: '#00D1FF',
       colorOrder: 'rgb565',
@@ -174,7 +174,7 @@ export const DEFAULT_PROFILES: Profile[] = [
       press: 'Enter',
     },
     screen: {
-      template: 'minimal_clock',
+      template: 'sayo_native',
       gamerTag: 'STUDIO PAD',
       accentColor: '#FFFFFF',
       colorOrder: 'rgb565',

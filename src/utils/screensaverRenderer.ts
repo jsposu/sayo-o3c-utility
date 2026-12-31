@@ -1,4 +1,4 @@
-import type { Profile, ScreensaverId } from '../types';
+import type { ScreensaverId } from '../types';
 
 export const SS_W = 160;
 export const SS_H = 80;
@@ -175,89 +175,6 @@ export function renderScreensaverFrame(
       break;
     }
   }
-
-  ctx.restore();
-}
-
-/**
- * Seamless looping 16-bar equalizer animation for `pulse_wave` permanent flash mode.
- * Leaves clean top space (y=0..16) so the native Gamer Tag ASCII layer stays readable.
- */
-export function renderPulseWaveLoopFrame(
-  ctx: CanvasRenderingContext2D,
-  profile: Profile,
-  phase: number
-): void {
-  const accent = profile.screen.accentColor || '#FF4D00';
-  const tau = Math.PI * 2;
-  const p = ((phase % 1) + 1) % 1;
-
-  ctx.save();
-  ctx.imageSmoothingEnabled = false;
-  ctx.fillStyle = '#090B0E';
-  ctx.fillRect(0, 0, SS_W, SS_H);
-
-  // Subtle top accent hairline separating Gamer Tag zone
-  ctx.fillStyle = '#1E293B';
-  ctx.fillRect(8, 17, SS_W - 16, 1);
-
-  const bars = 16;
-  const bw = 6;
-  const gap = 3;
-  const startX = 9;
-
-  for (let i = 0; i < bars; i++) {
-    const wave =
-      0.5 +
-      0.5 * Math.sin(p * tau + i * 0.55) * 0.65 +
-      0.5 * Math.cos(p * tau * 2 - i * 0.4) * 0.35;
-    const h = Math.max(6, Math.round(wave * 42));
-    const x = startX + i * (bw + gap);
-    const y = 72 - h;
-    ctx.fillStyle = i % 3 === 0 ? accent : '#E4E4E7';
-    ctx.fillRect(x, y, bw, h);
-    ctx.fillStyle = accent;
-    ctx.fillRect(x, y - 3, bw, 2);
-  }
-
-  ctx.restore();
-}
-
-/**
- * Clean Swiss HUD frame background for `stats_hud` permanent flash mode (no frozen numbers —
- * native 60 FPS pressure bars & key counters render dynamically on top of this canvas!).
- */
-export function renderStatsHudFlashBg(
-  ctx: CanvasRenderingContext2D,
-  profile: Profile
-): void {
-  const accent = profile.screen.accentColor || '#FF4D00';
-  ctx.save();
-  ctx.imageSmoothingEnabled = false;
-  ctx.fillStyle = '#0D1014';
-  ctx.fillRect(0, 0, SS_W, SS_H);
-
-  // Subtle horizontal scanlines
-  ctx.fillStyle = '#141920';
-  for (let y = 0; y < SS_H; y += 2) {
-    ctx.fillRect(0, y, SS_W, 1);
-  }
-
-  // Swiss corner brackets
-  ctx.fillStyle = accent;
-  ctx.fillRect(3, 3, 7, 1);
-  ctx.fillRect(3, 3, 1, 7);
-  ctx.fillRect(SS_W - 10, 3, 7, 1);
-  ctx.fillRect(SS_W - 4, 3, 1, 7);
-  ctx.fillRect(3, SS_H - 4, 7, 1);
-  ctx.fillRect(3, SS_H - 10, 1, 7);
-  ctx.fillRect(SS_W - 10, SS_H - 4, 7, 1);
-  ctx.fillRect(SS_W - 4, SS_H - 10, 1, 7);
-
-  // Top header divider below Gamer Tag (y=17) and counter shelf divider (y=58)
-  ctx.fillStyle = '#252D38';
-  ctx.fillRect(8, 17, SS_W - 16, 1);
-  ctx.fillRect(8, 58, SS_W - 16, 1);
 
   ctx.restore();
 }
