@@ -75,10 +75,20 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
               className="relative z-0 block h-full w-full object-contain"
             />
             <div
-              className="pointer-events-none absolute z-[5] overflow-hidden rounded-[2px] border border-black/40"
-              style={{ left: '50.53%', top: '41.16%', width: '29.0%', height: '15.66%' }}
+              className="pointer-events-none absolute z-[5] overflow-hidden rounded-[3px] bg-black"
+              style={{ left: '50.9%', top: '42.9%', width: '28.1%', height: '13.5%' }}
             >
               <ScreenCanvas profile={profile} telemetry={telemetry} className="h-full w-full" />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 rounded-[3px]"
+                style={{
+                  boxShadow:
+                    'inset 0 5px 8px rgba(0,0,0,0.82), inset 2px 0 5px rgba(0,0,0,0.58), inset -2px 0 5px rgba(0,0,0,0.58), inset 0 -1px 2px rgba(255,255,255,0.08)',
+                  background:
+                    'linear-gradient(155deg, rgba(255,255,255,0.07) 0%, rgba(255,255,255,0) 42%, rgba(0,0,0,0.14) 100%)',
+                }}
+              />
             </div>
           </div>
         </div>

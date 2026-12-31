@@ -23,8 +23,8 @@ interface DeviceStageProps {
 // Pixel-verified normalized % bounds of public/assets/sayo-o3c-black.png (469x498)
 const PHOTO_BOUNDS = {
   aspect: '469 / 498',
-  screen: { left: 50.53, top: 41.16, width: 29.0, height: 15.66 },
-  knob: { left: 14.93, top: 39.96, width: 21.54, height: 20.28 },
+  screen: { left: 50.9, top: 42.9, width: 28.1, height: 13.5 },
+  knob: { left: 14.0, top: 39.6, width: 21.5, height: 20.3 },
   keys: {
     K1: { left: 12.8, top: 68.5, width: 22.6, height: 20.8 },
     K2: { left: 38.6, top: 68.5, width: 22.6, height: 20.8 },
@@ -243,12 +243,12 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
               />
             )}
 
-            {/* Live 160x80 IPS Canvas mounted directly inside the real glass bezel */}
+            {/* Live 160x80 IPS Canvas recessed inside the physical bezel cavity */}
             <button
               type="button"
               onClick={() => onNavigateTab('display')}
               title="Open 160×80 display editor"
-              className="group absolute z-[5] overflow-hidden rounded-[2px] border border-black/40 hover:border-[var(--accent)] focus:outline-none transition-colors"
+              className="group absolute z-[5] overflow-hidden rounded-[3px] border border-transparent bg-black hover:border-[var(--accent)] focus:outline-none transition-colors"
               style={{
                 left: `${PHOTO_BOUNDS.screen.left}%`,
                 top: `${PHOTO_BOUNDS.screen.top}%`,
@@ -262,6 +262,17 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
                 previewScreensaver={previewScreensaver}
                 canvasRef={screenCanvasRef}
                 className="h-full w-full"
+              />
+              {/* Recessed bezel depth shadow + subtle glass sheen */}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 rounded-[3px]"
+                style={{
+                  boxShadow:
+                    'inset 0 5px 8px rgba(0,0,0,0.82), inset 2px 0 5px rgba(0,0,0,0.58), inset -2px 0 5px rgba(0,0,0,0.58), inset 0 -1px 2px rgba(255,255,255,0.08)',
+                  background:
+                    'linear-gradient(155deg, rgba(255,255,255,0.07) 0%, rgba(255,255,255,0) 42%, rgba(0,0,0,0.14) 100%)',
+                }}
               />
             </button>
 
