@@ -72,6 +72,7 @@ export function App() {
   const [udevHintVisible, setUdevHintVisible] = useState(false);
   const [packetLog, setPacketLog] = useState<PacketLogEntry[]>([]);
   const [flashProgress, setFlashProgress] = useState<number | null>(null);
+  const [saveScreenProgress, setSaveScreenProgress] = useState<number | null>(null);
   const [liveStreaming, setLiveStreaming] = useState(false);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -449,9 +450,14 @@ export function App() {
     busyIoRef.current = true;
     try {
       await client.saveProfile(activeProfile);
-      if (dirtySections.includes('Display') && activeProfile.screen.template !== 'custom_image') {
+      if (dirtySections.includes('Display')) {
         setLiveStreaming(false);
-        await client.savePermanentScreen(activeProfile.screen);
+        setSaveScreenProgress(1);
+        await client.savePermanentScreen(
+          activeProfile.screen,
+          screenCanvasRef.current,
+          (pct) => setSaveScreenProgress(pct)
+        );
       }
       savedProfileRef.current = JSON.parse(JSON.stringify(activeProfile)) as Profile;
       setDirtySections([]);
@@ -463,6 +469,7 @@ export function App() {
     } finally {
       busyIoRef.current = false;
       setSaving(false);
+      setTimeout(() => setSaveScreenProgress(null), 400);
     }
   };
 
@@ -512,14 +519,19 @@ export function App() {
     if (!client) return;
     setLiveStreaming(false);
     setSaving(true);
+    setSaveScreenProgress(1);
     busyIoRef.current = true;
     try {
-      await client.savePermanentScreen(activeProfile.screen);
+      await client.savePermanentScreen(
+        activeProfile.screen,
+        screenCanvasRef.current,
+        (pct) => setSaveScreenProgress(pct)
+      );
       if (savedProfileRef.current) {
         savedProfileRef.current = { ...savedProfileRef.current, screen: { ...activeProfile.screen } };
       }
       setDirtySections((prev) => prev.filter((s) => s !== 'Display'));
-      showToast('Native layout saved permanently to O3C flash!');
+      showToast('Screen saved permanently to O3C flash!');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Permanent save failed';
       appendLog(makePacketLog('INFO', null, `Screen save error: ${msg}`));
@@ -527,6 +539,7 @@ export function App() {
     } finally {
       busyIoRef.current = false;
       setSaving(false);
+      setTimeout(() => setSaveScreenProgress(null), 400);
     }
   };
 
@@ -655,6 +668,7 @@ export function App() {
                   liveStreaming={liveStreaming}
                   isHighSpeed={Boolean(client?.isHighSpeed)}
                   flashProgress={flashProgress}
+                  saveScreenProgress={saveScreenProgress}
                   screenCanvasRef={screenCanvasRef}
                 />
               )}

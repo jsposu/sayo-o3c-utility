@@ -15,6 +15,7 @@ interface DisplayStudioPanelProps {
   liveStreaming: boolean;
   isHighSpeed: boolean;
   flashProgress: number | null;
+  saveScreenProgress: number | null;
   screenCanvasRef: React.MutableRefObject<HTMLCanvasElement | null>;
 }
 
@@ -36,6 +37,7 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
   liveStreaming,
   isHighSpeed,
   flashProgress,
+  saveScreenProgress,
   screenCanvasRef,
 }) => {
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -299,18 +301,24 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
 
           <button
             type="button"
+            disabled={saveScreenProgress !== null}
             onClick={onSavePermanentScreen}
-            title="Save native layout (Gamer Tag, accent color, Bongo Cat / Pressure Bars / Clock) permanently into O3C flash (stays even unplugged)"
-            className="flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] px-4 py-2.5 font-mono text-[11.5px] font-semibold text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors"
+            title="Uploads your custom image/template (or native 60 FPS Bongo Cat, Travel Bars, Clock) permanently into O3C flash so it stays even unplugged"
+            className="relative flex items-center justify-center gap-1.5 overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] px-4 py-2.5 font-mono text-[11.5px] font-semibold text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-80 transition-colors"
           >
-            <Save className="h-3.5 w-3.5" />
-            <span>Save to Flash</span>
+            {saveScreenProgress !== null && (
+              <span className="absolute inset-y-0 left-0 bg-[var(--accent)]/20 transition-all duration-100" style={{ width: `${saveScreenProgress}%` }} />
+            )}
+            <Save className="relative h-3.5 w-3.5" />
+            <span className="relative">
+              {saveScreenProgress !== null ? `Saving… ${saveScreenProgress}%` : 'Save to Flash'}
+            </span>
           </button>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <p className="flex-1 min-w-[220px] text-[11px] text-[var(--text-muted)]">
-            <strong className="text-[var(--text-secondary)]">Stream to O3C</strong> pushes live frames &amp; custom images while connected. <strong className="text-[var(--text-secondary)]">Save to Flash</strong> writes native widgets permanently so they stay unplugged.
+            <strong className="text-[var(--text-secondary)]">Stream to O3C</strong> pushes live frames while connected. <strong className="text-[var(--text-secondary)]">Save to Flash</strong> uploads your custom image/template (or native 60 FPS Bongo Cat / Travel Bars / Clock) permanently into O3C flash so it stays unplugged.
           </p>
           <div className="flex items-center gap-1.5 shrink-0">
             <button

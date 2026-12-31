@@ -22,6 +22,7 @@ export const CMD = {
   HALL_INFO_UM: 0x15,
   ANALOG_KEY_2: 0x1c,
   KEY_STATUS: 0x1e,
+  IMAGE: 0x20,
   SCREEN_MAIN: 0x22,
   DISPLAY: 0x25,
   DISPLAY_OVERRIDE: 0x3e,
@@ -237,6 +238,10 @@ function readU16LE(b: Uint8Array, off: number): number {
   return b[off] | (b[off + 1] << 8);
 }
 
+function readU32LE(b: Uint8Array, off: number): number {
+  return (b[off] | (b[off + 1] << 8) | (b[off + 2] << 16) | (b[off + 3] << 24)) >>> 0;
+}
+
 function writeU16LE(b: Uint8Array, off: number, val: number): void {
   const v = Math.max(0, Math.min(0xffff, Math.round(val)));
   b[off] = v & 0xff;
@@ -373,29 +378,36 @@ function hexToRgb565(hex: string): number {
   return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
 }
 
-// Verified 56-byte CMD 0x22 (ScreenMain) layer builders (observed on O3C FW 0x090C)
-function buildNullLayer(): Uint8Array {
-  return new Uint8Array(56);
+// Verified CMD 0x22 (ScreenMain) LCD_DRAW_DATA layer builders (defaults to 56B on O3C FW 0x090C)
+function buildNullLayer(size = 56): Uint8Array {
+  return new Uint8Array(size);
 }
 
-function buildClearLayer(color565: number): Uint8Array {
-  const b = new Uint8Array(56);
+function buildClearLayer(color565: number, size = 56): Uint8Array {
+  const b = new Uint8Array(size);
   b[0] = 0xff; // Clear screen
+  b[1] = 0x00;
+  b[2] = 0x00; // key_event = 0 (always show)
+  b[3] = 0x00; // fn_mask = 0 (never masked)
   writeU16LE(b, 4, 160);
   writeU16LE(b, 6, 80);
   writeU16LE(b, 12, color565);
   return b;
 }
 
-function buildAsciiLayer(text: string, x: number, y: number, color565: number): Uint8Array {
-  const b = new Uint8Array(56);
+function buildAsciiLayer(text: string, x: number, y: number, color565: number, size = 56): Uint8Array {
+  const b = new Uint8Array(size);
   b[0] = 0x04; // ASCII text
-  b[4] = 0x01; // font
-  b[5] = 0x01; // scale
+  b[1] = 0x00;
+  b[2] = 0x00;
+  b[3] = 0x00;
+  b[4] = 0x01; // 16x8 font
+  b[5] = 0x01; // transparent background
   writeU16LE(b, 8, x);
   writeU16LE(b, 10, y);
   writeU16LE(b, 12, color565);
-  const clean = text.slice(0, 34);
+  const maxChars = Math.max(0, size - 21);
+  const clean = text.slice(0, maxChars);
   for (let i = 0; i < clean.length; i++) {
     b[20 + i] = clean.charCodeAt(i) & 0x7f;
   }
@@ -407,28 +419,48 @@ function buildWidgetLayer(
   widgetId: number,
   x: number,
   y: number,
-  color565: number
+  color565: number,
+  bgColor565 = 0x0000,
+  mixedMode = 1,
+  size = 56
 ): Uint8Array {
-  const b = new Uint8Array(56);
+  const b = new Uint8Array(size);
   b[0] = 0x02; // Widget
   b[1] = subIndex & 0xff;
+  b[2] = 0x00;
+  b[3] = 0x00;
   b[4] = widgetId & 0xff; // 1=vertical pressure, 4=native BongoCat, 6=clock
+  b[5] = mixedMode & 0xff;
+  writeU16LE(b, 8, x);
+  writeU16LE(b, 10, y);
+  writeU16LE(b, 12, color565);
+  writeU16LE(b, 14, bgColor565);
+  return b;
+}
+
+function buildCounterLayer(keyIndex: number, x: number, y: number, color565: number, size = 56): Uint8Array {
+  const b = new Uint8Array(size);
+  b[0] = 0x03; // Counter
+  b[1] = keyIndex & 0xff;
+  b[2] = 0x00;
+  b[3] = 0x00;
   b[5] = 0x01;
+  b[6] = 0x06;
   writeU16LE(b, 8, x);
   writeU16LE(b, 10, y);
   writeU16LE(b, 12, color565);
   return b;
 }
 
-function buildCounterLayer(keyIndex: number, x: number, y: number, color565: number): Uint8Array {
-  const b = new Uint8Array(56);
-  b[0] = 0x03; // Counter
-  b[1] = keyIndex & 0xff;
-  b[5] = 0x01;
-  b[6] = 0x06;
+function buildPictureLayer(picIndex: number, x: number, y: number, size = 56): Uint8Array {
+  const b = new Uint8Array(size);
+  b[0] = 0x07; // CustomPic (user image uploaded via CMD 0x20 index=1)
+  b[1] = 0x00;
+  b[2] = 0x00;
+  b[3] = 0x00;
+  b[4] = picIndex & 0xff;
   writeU16LE(b, 8, x);
   writeU16LE(b, 10, y);
-  writeU16LE(b, 12, color565);
   return b;
 }
 
@@ -454,6 +486,8 @@ export class SayoClient {
   private analogCache: Partial<Record<number, AnalogKeyRecord>> = {};
   private lightCache: Partial<Record<number, Uint8Array>> = {};
   private originalScreenLayers: Uint8Array[] = [];
+  private screenLayerCount = 16;
+  private screenLayerSize = 56;
   private closed = false;
   private inputHandler: (ev: Event) => void;
 
@@ -675,22 +709,34 @@ export class SayoClient {
         // Optional
       }
 
-      // Cache original onboard ScreenMain (0x22) layers 0..7 so user can inspect/restore later
+      // Cache original onboard ScreenMain (0x22) layers 0..15 and detect exact count + byte size
       try {
+        const indices = Array.from({ length: 16 }, (_, i) => i);
         const scRes = await this.transactBatched(
-          [0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({ cmdId: CMD.SCREEN_MAIN, index: i })),
-          300
+          indices.map((i) => ({ cmdId: CMD.SCREEN_MAIN, index: i })),
+          350
         );
         const cached: Uint8Array[] = [];
-        for (let i = 0; i < 8; i++) {
+        for (let i = 0; i < 16; i++) {
           const sp = scRes.find((r) => r.cmdId === CMD.SCREEN_MAIN && r.index === i);
-          if (sp && sp.status === 0 && sp.data.length === 56) {
+          if (sp && sp.status === 0 && sp.data.length >= 20) {
             cached.push(sp.data.slice());
           }
         }
-        if (cached.length === 8) this.originalScreenLayers = cached;
+        if (cached.length > 0) {
+          this.originalScreenLayers = cached;
+          this.screenLayerCount = cached.length;
+          this.screenLayerSize = cached[0].length;
+        }
+        this.onLog(
+          makePacketLog(
+            'RX',
+            null,
+            `ScreenMain detected: ${this.screenLayerCount} layers × ${this.screenLayerSize}B`
+          )
+        );
       } catch {
-        // Optional cache
+        // Optional cache — keeps 16 × 56B defaults
       }
 
       return {
@@ -997,75 +1043,209 @@ export class SayoClient {
   }
 
   /**
-   * Saves a native layout (CMD 0x22 layers 0..7 + CMD 0x0D commit) permanently into O3C flash.
-   * Persists even after unplugging USB or closing the browser!
+   * Uploads a 160x80 uncompressed RGB565/BGR565 DISPLAY_DATA image into the O3C user image
+   * flash bank (`CMD 0x20`, `index = 1`) with 4096-byte SPI flash sector alignment.
    */
-  async savePermanentScreen(screen: ScreenConfig): Promise<void> {
+  private async uploadUserImageToFlash(
+    canvas: HTMLCanvasElement,
+    colorOrder: 'rgb565' | 'bgr565' = 'rgb565',
+    onProgress?: (pct: number) => void
+  ): Promise<void> {
+    // 1. Probe max user image flash capacity using address 0xFFFFFFFF
+    let maxBytes = 0;
+    try {
+      const probeRes = await this.transactRaw(
+        [{ cmdId: CMD.IMAGE, index: 1, data: new Uint8Array([0xff, 0xff, 0xff, 0xff]) }],
+        500
+      );
+      const probePkt = probeRes.find((r) => r.cmdId === CMD.IMAGE && r.index === 1);
+      if (probePkt && probePkt.status === 0x11 && probePkt.data.length >= 4) {
+        maxBytes = readU32LE(probePkt.data, 0);
+      }
+      this.onLog(
+        makePacketLog(
+          'RX',
+          probePkt?.data ?? null,
+          `CMD 0x20 user image bank probe: status=0x${(probePkt?.status ?? 0xff).toString(16).toUpperCase()} max=${maxBytes}B`
+        )
+      );
+    } catch {
+      this.onLog(makePacketLog('INFO', null, 'CMD 0x20 capacity probe timed out — continuing upload'));
+    }
+
+    // 2. Encode 160x80 pixels and build 12-byte DISPLAY_DATA header + 4KB-aligned buffer
+    const pixels = encodeCanvasToDisplay565(canvas, colorOrder); // 25,600 bytes
+    const rawTotal = 12 + pixels.length; // 25,612 bytes
+    const alignedLen = Math.ceil(rawTotal / 4096) * 4096; // 28,672 bytes
+
+    if (maxBytes > 0 && alignedLen > maxBytes) {
+      throw new Error(`Image exceeds O3C user flash capacity (${maxBytes} B)`);
+    }
+
+    const buf = new Uint8Array(alignedLen);
+    buf[0] = 2; // type = 2 (uncompressed image)
+    buf[1] = 1; // frame_number = 1
+    writeU16LE(buf, 2, 0); // color_table_count / unused
+    writeU16LE(buf, 4, 160);
+    writeU16LE(buf, 6, 80);
+    writeU32LE(buf, 8, pixels.length);
+    buf.set(pixels, 12);
+
+    // 3. Stream chunks sequentially (leaves 4-byte null terminator in every HID report)
+    const chunkSize = this.isHighSpeed ? 1008 : 48;
+    const totalChunks = Math.ceil(alignedLen / chunkSize);
+
+    this.onLog(
+      makePacketLog(
+        'TX',
+        buf.subarray(0, 12),
+        `Uploading 160×80 ${colorOrder.toUpperCase()} image to O3C flash (${alignedLen}B, ${totalChunks} chunks)`
+      )
+    );
+
+    for (let i = 0; i < totalChunks; i++) {
+      const addr = i * chunkSize;
+      const slice = buf.subarray(addr, Math.min(alignedLen, addr + chunkSize));
+      const pkt = new Uint8Array(4 + slice.length);
+      writeU32LE(pkt, 0, addr);
+      pkt.set(slice, 4);
+
+      let res: ParsedV2SubPacket[] | null = null;
+      let lastErr: unknown = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          res = await this.transactRaw([{ cmdId: CMD.IMAGE, index: 1, data: pkt }], 1200);
+          break;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      if (!res) {
+        throw lastErr instanceof Error ? lastErr : new Error(`Image upload timed out at offset ${addr}`);
+      }
+
+      const ack = res.find((r) => r.cmdId === CMD.IMAGE && r.index === 1);
+      if (!ack || ack.status !== 0) {
+        const st = ack ? `0x${ack.status.toString(16).toUpperCase()}` : 'none';
+        throw new Error(`CMD 0x20 write failed at offset ${addr} (status=${st})`);
+      }
+
+      if (onProgress && (i % Math.max(1, Math.floor(totalChunks / 16)) === 0 || i === totalChunks - 1)) {
+        onProgress(Math.round(((i + 1) / totalChunks) * 80));
+      }
+    }
+
+    // 4. Finalize with 0xFFFFFFFF probe (mirrors sayo_api_rs set_addressable_data)
+    try {
+      await this.transactRaw(
+        [{ cmdId: CMD.IMAGE, index: 1, data: new Uint8Array([0xff, 0xff, 0xff, 0xff]) }],
+        500
+      );
+    } catch {
+      // Non-fatal finalize probe
+    }
+
+    this.onLog(
+      makePacketLog('RX', new Uint8Array([0x20, 0x01]), `Image uploaded to O3C flash OK (${alignedLen}B)`)
+    );
+  }
+
+  /**
+   * Saves a screen permanently into O3C flash (`CMD 0x20` for images/templates + ALL 16
+   * `CMD 0x22` ScreenMain layers + `CMD 0x0D` commit). Persists even after unplugging USB!
+   */
+  async savePermanentScreen(
+    screen: ScreenConfig,
+    canvas?: HTMLCanvasElement | null,
+    onProgress?: (pct: number) => void
+  ): Promise<void> {
     return this.enqueue(async () => {
-      // Exit any active 0x3E stream override first so the onboard layers become visible immediately
+      // Exit any active 0x3E stream override first so onboard layers take over cleanly
       await this.sendFireAndForget(
         [{ cmdId: CMD.DISPLAY_OVERRIDE, index: 0, data: new Uint8Array([0, 0, 0, 0, 0]) }],
         0x04
       );
 
+      const count = Math.max(8, this.screenLayerCount);
+      const sz = this.screenLayerSize;
       const accent565 = hexToRgb565(screen.accentColor || '#FF4D00');
       const tag = (screen.gamerTag || 'SAYO // O3C').trim();
-      let layers: Uint8Array[];
+
+      // Always initialize ALL layers to Null (0x00) so no stale factory default layer remains
+      const layers: Uint8Array[] = Array.from({ length: count }, () => buildNullLayer(sz));
 
       if (screen.template === 'bongo_cat') {
-        layers = [
-          buildClearLayer(0x0000),
-          buildWidgetLayer(0, 4, 0, 0, accent565), // Native built-in Bongo Cat widget!
-          buildAsciiLayer(tag, 4, 2, accent565),
-          buildCounterLayer(0, 0, 62, accent565),
-          buildCounterLayer(1, 56, 62, accent565),
-          buildCounterLayer(2, 112, 62, accent565),
-          buildNullLayer(),
-          buildNullLayer(),
-        ];
+        layers[0] = buildClearLayer(0xffff, sz);
+        layers[1] = buildWidgetLayer(0, 4, 0, 0, 0x0000, 0xffff, 1, sz); // Native 60 FPS Bongo Cat
+        layers[2] = buildAsciiLayer(tag, 4, 2, accent565, sz);
       } else if (screen.template === 'minimal_clock') {
-        layers = [
-          buildClearLayer(0x0000),
-          buildAsciiLayer(tag, 12, 4, accent565),
-          buildWidgetLayer(0, 6, 8, 22, accent565), // Native clock widget
-          buildNullLayer(),
-          buildNullLayer(),
-          buildNullLayer(),
-          buildNullLayer(),
-          buildNullLayer(),
-        ];
+        layers[0] = buildClearLayer(0x0000, sz);
+        layers[1] = buildAsciiLayer(tag, 12, 4, accent565, sz);
+        layers[2] = buildWidgetLayer(0, 6, 8, 24, accent565, 0x0000, 1, sz); // Native clock
+      } else if (screen.template === 'travel_bars') {
+        layers[0] = buildClearLayer(0x0000, sz);
+        layers[1] = buildAsciiLayer(tag, 12, 2, accent565, sz);
+        layers[2] = buildWidgetLayer(0, 1, 19, 20, accent565, 0x0000, 1, sz);
+        layers[3] = buildWidgetLayer(1, 1, 69, 20, accent565, 0x0000, 1, sz);
+        layers[4] = buildWidgetLayer(2, 1, 119, 20, accent565, 0x0000, 1, sz);
+        layers[5] = buildCounterLayer(0, 0, 60, accent565, sz);
+        layers[6] = buildCounterLayer(1, 56, 60, accent565, sz);
+        layers[7] = buildCounterLayer(2, 112, 60, accent565, sz);
       } else {
-        // Default high-contrast HUD: Gamer Tag + 3 Vertical Key Pressure Bars + 3 Key Counters
-        layers = [
-          buildClearLayer(0x0000),
-          buildAsciiLayer(tag, 12, 2, accent565),
-          buildWidgetLayer(0, 1, 19, 20, accent565),
-          buildWidgetLayer(1, 1, 69, 20, accent565),
-          buildWidgetLayer(2, 1, 119, 20, accent565),
-          buildCounterLayer(0, 0, 60, accent565),
-          buildCounterLayer(1, 56, 60, accent565),
-          buildCounterLayer(2, 112, 60, accent565),
-        ];
+        // custom_image, stats_hud, pulse_wave: upload exact 160x80 canvas to CMD 0x20 user flash
+        if (!canvas) {
+          throw new Error('Screen canvas not ready');
+        }
+        await this.uploadUserImageToFlash(canvas, screen.colorOrder || 'rgb565', onProgress);
+        layers[0] = buildPictureLayer(0, 0, 0, sz);
       }
 
-      // Send 8 layers automatically batched for either 1024 B (0x22) or 64 B (0x21)
-      await this.transactBatched(
-        [0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({ cmdId: CMD.SCREEN_MAIN, index: i, data: layers[i] })),
-        400
-      );
+      // Write ALL layers one-by-one and verify every ACK status === 0
+      let okCount = 0;
+      for (let i = 0; i < count; i++) {
+        const res = await this.transactRaw(
+          [{ cmdId: CMD.SCREEN_MAIN, index: i, data: layers[i] }],
+          500
+        );
+        const ack = res.find((r) => r.cmdId === CMD.SCREEN_MAIN && r.index === i);
+        if (!ack || ack.status !== 0) {
+          const st = ack ? `0x${ack.status.toString(16).toUpperCase()}` : 'none';
+          this.onLog(
+            makePacketLog('INFO', layers[i], `Layer ${i} (0x22) failed with status=${st}`)
+          );
+          throw new Error(`ScreenMain layer ${i} rejected (status=${st})`);
+        }
+        okCount++;
+        if (onProgress) {
+          onProgress(80 + Math.round(((i + 1) / count) * 15));
+        }
+      }
 
       // Commit to SPI flash permanently (0x0D with magic 0x7296)
       const savePayload = new Uint8Array([0x96, 0x72]);
       const saveRes = await this.transactRaw(
         [{ cmdId: CMD.SAVE_ALL, index: 0, data: savePayload }],
-        600
+        1000
       );
-      const ack = saveRes.find((r) => r.cmdId === CMD.SAVE_ALL);
+      const saveAck = saveRes.find((r) => r.cmdId === CMD.SAVE_ALL);
+      if (!saveAck || saveAck.status !== 0) {
+        const st = saveAck ? `0x${saveAck.status.toString(16).toUpperCase()}` : 'none';
+        throw new Error(`Flash commit (0x0D) failed (status=${st})`);
+      }
+
+      // Force immediate redraw from the newly saved flash layers
+      await new Promise((r) => window.setTimeout(r, 60));
+      await this.sendFireAndForget(
+        [{ cmdId: CMD.DISPLAY_OVERRIDE, index: 0, data: new Uint8Array([0, 0, 0, 0, 0]) }],
+        0x04
+      );
+      onProgress?.(100);
+
       this.onLog(
         makePacketLog(
-          ack && ack.status === 0 ? 'RX' : 'INFO',
+          'RX',
           savePayload,
-          `Permanent screen "${screen.template}" saved to O3C flash (0x22 + 0x0D)`
+          `Permanent screen "${screen.template}" saved (${okCount}/${count} layers × ${sz}B + 0x0D ACK)`
         )
       );
     });
