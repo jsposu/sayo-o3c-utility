@@ -2,8 +2,8 @@ import type { KeyConfig, KeyId, PacketLogEntry, Profile, RgbConfig, ScreenConfig
 
 export const SAYO_VID = 0x8089;
 export const SAYO_O3C_PID = 0x0009;
-export const SAYO_REPORT_ID_V2 = 0x22;
-export const SAYO_REPORT_PAYLOAD_SIZE = 1023; // 1024-byte wire frame minus leading Report ID byte
+export const SAYO_REPORT_ID_HS = 0x22; // 8000 Hz High-Speed (usagePage 0xFF12, 1024 B)
+export const SAYO_REPORT_ID_FS = 0x21; // 1000 Hz Full-Speed (usagePage 0xFF11, 64 B — factory-reset default!)
 export const SAYO_DEFAULT_ECHO = 0x12;
 
 export const LINUX_UDEV_CMD =
@@ -167,15 +167,17 @@ export function calcV2Checksum(fullFrame: Uint8Array): number {
 }
 
 /**
- * Builds a 1023-byte payload ready for `device.sendReport(0x22, payload)`.
- * Full wire frame = [0x22, echo, csLo, csHi, ...subPackets, 0...].
+ * Builds a report payload ready for `device.sendReport(reportId, payload)`.
+ * Supports both High-Speed 1024 B (`reportId = 0x22`) and Full-Speed 64 B (`reportId = 0x21`).
  */
 export function buildV2ReportPayload(
   commands: V2Command[],
-  echo = SAYO_DEFAULT_ECHO
+  echo = SAYO_DEFAULT_ECHO,
+  reportId = SAYO_REPORT_ID_HS,
+  frameSize = 1024
 ): Uint8Array {
-  const full = new Uint8Array(1024);
-  full[0] = SAYO_REPORT_ID_V2;
+  const full = new Uint8Array(frameSize);
+  full[0] = reportId & 0xff;
   full[1] = echo & 0xff;
 
   let off = 4;
@@ -184,7 +186,7 @@ export function buildV2ReportPayload(
     const totalLen = 4 + data.length;
     const paddedLen = (totalLen + 3) & ~3;
     if (off + paddedLen > full.length) {
-      throw new Error(`Command payload exceeds 1024B frame (${off + paddedLen}B).`);
+      throw new Error(`Command payload exceeds ${frameSize}B frame (${off + paddedLen}B).`);
     }
     full[off] = totalLen & 0xff;
     full[off + 1] = (totalLen >> 8) & 0xff;
@@ -199,7 +201,7 @@ export function buildV2ReportPayload(
   const cs = calcV2Checksum(full);
   full[2] = cs & 0xff;
   full[3] = (cs >> 8) & 0xff;
-  return full.slice(1); // 1023 bytes for WebHID sendReport(0x22, payload)
+  return full.slice(1); // frameSize - 1 bytes for WebHID sendReport(reportId, payload)
 }
 
 /**
@@ -442,6 +444,9 @@ interface PendingWaiter {
  */
 export class SayoClient {
   readonly device: WebHidDeviceLike;
+  readonly isHighSpeed: boolean;
+  readonly reportId: number;
+  readonly frameSize: number;
   private onLog: (entry: PacketLogEntry) => void;
   private queue: Promise<unknown> = Promise.resolve();
   private pending: PendingWaiter | null = null;
@@ -454,6 +459,9 @@ export class SayoClient {
 
   constructor(device: WebHidDeviceLike, onLog: (entry: PacketLogEntry) => void) {
     this.device = device;
+    this.isHighSpeed = Boolean(device.collections?.some((c) => c.usagePage === 0xff12));
+    this.reportId = this.isHighSpeed ? SAYO_REPORT_ID_HS : SAYO_REPORT_ID_FS;
+    this.frameSize = this.isHighSpeed ? 1024 : 64;
     this.onLog = onLog;
     this.inputHandler = (ev: Event) => this.handleInputReport(ev);
     device.addEventListener('inputreport', this.inputHandler);
@@ -466,9 +474,9 @@ export class SayoClient {
 
   private handleInputReport(ev: Event): void {
     const rep = ev as WebHidInputReportEventLike;
-    // Ignore unsolicited 0x21 / echo=0x00 waveform push frames
-    if (rep.reportId !== SAYO_REPORT_ID_V2) return;
+    if (rep.reportId !== this.reportId) return;
     const parsed = parseV2Response(rep.data);
+    // Ignore unsolicited echo=0x00 waveform push frames (cmd 0xFF)
     if (parsed.echo === 0x00) return;
 
     if (this.pending && parsed.echo === this.pending.echo) {
@@ -487,14 +495,14 @@ export class SayoClient {
 
   private async transactRaw(
     commands: V2Command[],
-    timeoutMs = 350,
+    timeoutMs = 400,
     echoOverride?: number
   ): Promise<ParsedV2SubPacket[]> {
     if (this.closed || !this.device.opened) {
       throw new Error('Device disconnected');
     }
     const echo = echoOverride ?? this.nextEcho();
-    const payload = buildV2ReportPayload(commands, echo);
+    const payload = buildV2ReportPayload(commands, echo, this.reportId, this.frameSize);
 
     const waitPromise = new Promise<ParsedV2SubPacket[]>((resolve, reject) => {
       const timer = window.setTimeout(() => {
@@ -506,14 +514,51 @@ export class SayoClient {
       this.pending = { echo, resolve, reject, timer };
     });
 
-    await this.device.sendReport(SAYO_REPORT_ID_V2, payload);
+    await this.device.sendReport(this.reportId, payload);
     return waitPromise;
+  }
+
+  /**
+   * Automatically sends commands in batches that fit within BOTH request and reply limits:
+   * - High-Speed (1024 B): up to 8 commands or 900 B payload per packet
+   * - Full-Speed (64 B): 1 command per packet so 47–60 B replies never truncate!
+   */
+  private async transactBatched(
+    commands: V2Command[],
+    timeoutMs = 400
+  ): Promise<ParsedV2SubPacket[]> {
+    if (!this.isHighSpeed) {
+      const out: ParsedV2SubPacket[] = [];
+      for (const cmd of commands) {
+        const res = await this.transactRaw([cmd], timeoutMs);
+        out.push(...res);
+      }
+      return out;
+    }
+
+    const out: ParsedV2SubPacket[] = [];
+    let batch: V2Command[] = [];
+    let batchBytes = 4;
+    for (const cmd of commands) {
+      const cmdLen = ((4 + (cmd.data?.length ?? 0)) + 3) & ~3;
+      if (batch.length > 0 && (batchBytes + cmdLen > 960 || batch.length >= 6)) {
+        out.push(...(await this.transactRaw(batch, timeoutMs)));
+        batch = [];
+        batchBytes = 4;
+      }
+      batch.push(cmd);
+      batchBytes += cmdLen;
+    }
+    if (batch.length > 0) {
+      out.push(...(await this.transactRaw(batch, timeoutMs)));
+    }
+    return out;
   }
 
   private async sendFireAndForget(commands: V2Command[], echo = 0x04): Promise<void> {
     if (this.closed || !this.device.opened) return;
-    const payload = buildV2ReportPayload(commands, echo);
-    await this.device.sendReport(SAYO_REPORT_ID_V2, payload);
+    const payload = buildV2ReportPayload(commands, echo, this.reportId, this.frameSize);
+    await this.device.sendReport(this.reportId, payload);
   }
 
   async close(): Promise<void> {
@@ -531,7 +576,7 @@ export class SayoClient {
 
   async handshake(): Promise<HardwareHandshake> {
     return this.enqueue(async () => {
-      const infoRes = await this.transactRaw([
+      const infoRes = await this.transactBatched([
         { cmdId: CMD.INFO, index: 0 },
         { cmdId: CMD.SYS_INFO, index: 0 },
       ]);
@@ -574,12 +619,12 @@ export class SayoClient {
         makePacketLog(
           'RX',
           infoPkt.data,
-          `Handshake OK: ${name} · FW ${fwHex} · ${lcdWidth}×${lcdHeight}@${lcdHz}Hz`
+          `Handshake OK (${this.isHighSpeed ? '8000Hz 0x22' : '1000Hz 0x21'}): ${name} · FW ${fwHex} · ${lcdWidth}×${lcdHeight}@${lcdHz}Hz`
         )
       );
 
       // Read real analog configs for K1, K2, K3 (0x1C)
-      const analogRes = await this.transactRaw([
+      const analogRes = await this.transactBatched([
         { cmdId: CMD.ANALOG_KEY_2, index: 0 },
         { cmdId: CMD.ANALOG_KEY_2, index: 1 },
         { cmdId: CMD.ANALOG_KEY_2, index: 2 },
@@ -611,7 +656,7 @@ export class SayoClient {
         K3: null,
       };
       try {
-        const keyRes = await this.transactRaw([
+        const keyRes = await this.transactBatched([
           { cmdId: CMD.KEY, index: 0 },
           { cmdId: CMD.KEY, index: 1 },
           { cmdId: CMD.KEY, index: 2 },
@@ -632,7 +677,7 @@ export class SayoClient {
 
       // Cache original onboard ScreenMain (0x22) layers 0..7 so user can inspect/restore later
       try {
-        const scRes = await this.transactRaw(
+        const scRes = await this.transactBatched(
           [0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({ cmdId: CMD.SCREEN_MAIN, index: i })),
           300
         );
@@ -802,7 +847,7 @@ export class SayoClient {
     const missing = ([0, 1, 2] as const).filter((idx) => !this.lightCache[idx]);
     if (missing.length > 0) {
       try {
-        const rd = await this.transactRaw(
+        const rd = await this.transactBatched(
           missing.map((idx) => ({ cmdId: CMD.LIGHT, index: idx })),
           280
         );
@@ -882,7 +927,7 @@ export class SayoClient {
     }
 
     try {
-      await this.transactRaw(writeCmds, 300);
+      await this.transactBatched(writeCmds, 300);
       this.onLog(
         makePacketLog(
           'TX',
@@ -908,7 +953,8 @@ export class SayoClient {
   ): Promise<void> {
     return this.enqueue(async () => {
       const frame = encodeCanvasToDisplay565(canvas, colorOrder);
-      const chunkSize = 1012;
+      // High-Speed (1024 B): 1012 B pixel chunks; Full-Speed (64 B): 52 B pixel chunks (4+4+52 = 60 B <= 60 B)
+      const chunkSize = this.isHighSpeed ? 1012 : 52;
       const totalChunks = Math.ceil(frame.length / chunkSize);
 
       // 0x3E enter direct display mode (payload: 4 zero bytes + 0x01)
@@ -921,7 +967,7 @@ export class SayoClient {
         this.onLog(
           makePacketLog(
             'TX',
-            new Uint8Array([0x22, 0x04, 0x3e, 0x00, 0x01]),
+            new Uint8Array([this.reportId, 0x04, 0x3e, 0x00, 0x01]),
             `Display override ON (0x3E) · ${frame.length}B ${colorOrder.toUpperCase()} (${totalChunks} chunks)`
           )
         );
@@ -934,7 +980,10 @@ export class SayoClient {
         writeU32LE(data, 0, offset);
         data.set(slice, 4);
         await this.sendFireAndForget([{ cmdId: CMD.DISPLAY, index: 0, data }], 0x04);
-        if (onProgress && (i % 4 === 0 || i === totalChunks - 1)) {
+        if (!this.isHighSpeed && i % 32 === 0) {
+          await new Promise((r) => window.setTimeout(r, 1));
+        }
+        if (onProgress && (i % Math.max(1, Math.floor(totalChunks / 12)) === 0 || i === totalChunks - 1)) {
           onProgress(Math.round(((i + 1) / totalChunks) * 100));
         }
       }
@@ -999,13 +1048,9 @@ export class SayoClient {
         ];
       }
 
-      // Send 8 layers in two 1024B packets (4 layers * 60B = 240B each)
-      await this.transactRaw(
-        [0, 1, 2, 3].map((i) => ({ cmdId: CMD.SCREEN_MAIN, index: i, data: layers[i] })),
-        400
-      );
-      await this.transactRaw(
-        [4, 5, 6, 7].map((i) => ({ cmdId: CMD.SCREEN_MAIN, index: i, data: layers[i] })),
+      // Send 8 layers automatically batched for either 1024 B (0x22) or 64 B (0x21)
+      await this.transactBatched(
+        [0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({ cmdId: CMD.SCREEN_MAIN, index: i, data: layers[i] })),
         400
       );
 
@@ -1052,17 +1097,22 @@ export async function connectSayoDevice(): Promise<WebHidDeviceLike> {
     throw new Error('WebHID is not supported in this browser. Use Chrome, Edge, Brave, or Opera.');
   }
 
-  // Strictly request high-speed 1024B API v2 config interface (0xFF12) first
+  // Support BOTH High-Speed 8000Hz (0xFF12 / Report 0x22) AND Full-Speed 1000Hz (0xFF11 / Report 0x21 — factory-reset default!)
   const devices = await nav.hid.requestDevice({
-    filters: [{ vendorId: SAYO_VID, usagePage: 0xff12 }],
+    filters: [
+      { vendorId: SAYO_VID, usagePage: 0xff12 },
+      { vendorId: SAYO_VID, usagePage: 0xff11 },
+    ],
   });
 
   if (!devices.length) {
-    throw new Error('No SayoDevice O3C (0xFF12) selected.');
+    throw new Error('No SayoDevice O3C selected.');
   }
 
   const dev =
-    devices.find((d) => d.collections?.some((c) => c.usagePage === 0xff12)) || devices[0];
+    devices.find((d) => d.collections?.some((c) => c.usagePage === 0xff12)) ||
+    devices.find((d) => d.collections?.some((c) => c.usagePage === 0xff11)) ||
+    devices[0];
 
   if (!dev.opened) {
     try {

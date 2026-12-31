@@ -100,6 +100,8 @@ export function useRapidTriggerSim(
   });
 
   const manualDepthRef = useRef<Partial<Record<KeyId, number | null>>>({});
+  const pressLatchUntilRef = useRef<Record<KeyId, number>>({ K1: 0, K2: 0, K3: 0 });
+  const logicalPressedRef = useRef<Record<KeyId, boolean>>({ K1: false, K2: false, K3: false });
   const pressTimesRef = useRef<number[]>([]);
   const totalCountRef = useRef<number>(12840);
   const maxKpsRef = useRef<number>(0);
@@ -226,15 +228,24 @@ export function useRapidTriggerSim(
         }
 
         const evalRes = evaluateRapidTrigger(k, evalDepth, cfg);
-        const nextPressed = forcedDown ? true : evalRes.nextPressed;
+        const rawPressed = forcedDown ? true : evalRes.nextPressed;
+        const wasLogicalPressed = logicalPressedRef.current[id];
 
-        if (nextPressed && !k.pressed) {
+        if (rawPressed && !wasLogicalPressed) {
           pressTimesRef.current.push(now);
           totalCountRef.current += 1;
+          // 130 ms visual press latch so rapid taps always appear on physical screen streams!
+          pressLatchUntilRef.current[id] = now + 130;
           k.lastChangeTs = now;
           changed = true;
-        } else if (!nextPressed && k.pressed) {
+        } else if (!rawPressed && wasLogicalPressed) {
           k.lastChangeTs = now;
+          changed = true;
+        }
+        logicalPressedRef.current[id] = rawPressed;
+
+        const visualPressed = rawPressed || now < pressLatchUntilRef.current[id];
+        if (visualPressed !== k.pressed) {
           changed = true;
         }
 
@@ -243,7 +254,7 @@ export function useRapidTriggerSim(
         }
 
         k.depthMm = snappedDepth;
-        k.pressed = nextPressed;
+        k.pressed = visualPressed;
         k.peakMm = evalRes.nextPeak;
         k.troughMm = evalRes.nextTrough;
       }

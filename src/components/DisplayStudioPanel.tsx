@@ -17,6 +17,7 @@ interface DisplayStudioPanelProps {
   liveStreaming: boolean;
   onToggleLiveStream: () => void;
   connected: boolean;
+  isHighSpeed: boolean;
   flashProgress: number | null;
   screenCanvasRef: React.MutableRefObject<HTMLCanvasElement | null>;
 }
@@ -41,6 +42,7 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
   liveStreaming,
   onToggleLiveStream,
   connected,
+  isHighSpeed,
   flashProgress,
   screenCanvasRef,
 }) => {
@@ -355,8 +357,13 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
           </button>
         </div>
         <p className="text-[11px] text-[var(--text-muted)]">
-          <strong className="text-[var(--text-secondary)]">Flash Screen</strong> auto-refreshes every 450 ms so the O3C&apos;s ~1s streaming watchdog never clears your custom image while connected. <strong className="text-[var(--text-secondary)]">Save Permanent</strong> writes native widgets (Bongo Cat, Pressure Bars, Clock, Gamer Tag) straight into O3C flash so they stay even when unplugged.
+          <strong className="text-[var(--text-secondary)]">Flash Screen</strong> auto-refreshes so the O3C&apos;s ~1s streaming watchdog never clears your custom image while connected. <strong className="text-[var(--text-secondary)]">Save Permanent</strong> writes native widgets (Bongo Cat, Pressure Bars, Clock, Gamer Tag) straight into O3C flash so they stay even when unplugged.
         </p>
+        {connected && !isHighSpeed && (
+          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-[var(--text-primary)]">
+            USB is in <strong>1000Hz (64B)</strong> mode after factory reset. Switch USB speed back to <strong>8000Hz</strong> in the O3C menu for fast 12+ FPS Live Stream — or click <strong>Save Permanent</strong> for smooth 60 FPS native widgets!
+          </div>
+        )}
       </div>
     </div>
   );

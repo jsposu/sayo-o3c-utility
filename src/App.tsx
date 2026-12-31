@@ -155,9 +155,14 @@ export function App() {
     };
   }, [client, liveStreaming]);
 
-  // Screen hold / live streaming loop over 0x3E + 0x25 (RGB565 or BGR565)
+  // Synchronized Screen Hold / Live Stream loop over 0x3E + 0x25:
+  // Polls live hardware state → waits 1 paint frame → pushes updated 160x80 frame immediately!
+  const triggerScreenPushRef = useRef<(() => void) | null>(null);
   useEffect(() => {
-    if (!client || (!liveStreaming && !screenHold)) return;
+    if (!client || (!liveStreaming && !screenHold)) {
+      triggerScreenPushRef.current = null;
+      return;
+    }
 
     let cancelled = false;
     let timer = 0;
@@ -167,7 +172,14 @@ export function App() {
       if (cancelled) return;
       if (!busyIoRef.current && screenCanvasRef.current) {
         try {
-          await client.flashScreenFrame(screenCanvasRef.current, order, undefined, true);
+          const st = await client.pollLiveState();
+          if (st && !cancelled) {
+            liveHardwareRef.current = st;
+          }
+          await new Promise<void>((r) => requestAnimationFrame(() => r()));
+          if (!cancelled && screenCanvasRef.current) {
+            await client.flashScreenFrame(screenCanvasRef.current, order, undefined, true);
+          }
         } catch {
           setLiveStreaming(false);
           setScreenHold(false);
@@ -175,16 +187,30 @@ export function App() {
         }
       }
       if (!cancelled) {
-        timer = window.setTimeout(pushLoop, liveStreaming ? 90 : 450);
+        const delay = liveStreaming ? (client.isHighSpeed ? 65 : 140) : 420;
+        timer = window.setTimeout(pushLoop, delay);
       }
+    };
+
+    triggerScreenPushRef.current = () => {
+      window.clearTimeout(timer);
+      if (!cancelled) timer = window.setTimeout(pushLoop, 10);
     };
 
     pushLoop();
     return () => {
       cancelled = true;
+      triggerScreenPushRef.current = null;
       window.clearTimeout(timer);
     };
   }, [client, liveStreaming, screenHold, activeProfile.screen.colorOrder]);
+
+  // Wake screen push immediately on any keypress while holding/streaming!
+  useEffect(() => {
+    if ((screenHold || liveStreaming) && triggerScreenPushRef.current) {
+      triggerScreenPushRef.current();
+    }
+  }, [snapshot.totalCount, screenHold, liveStreaming]);
 
   // Live RGB push while connected (debounced 140ms)
   const rgbInitializedRef = useRef(false);
@@ -604,7 +630,7 @@ export function App() {
         connected={isConnected}
         deviceName={deviceName}
         firmwareHex={firmwareHex}
-        pollingRate={activeProfile.pollingRate}
+        pollingRate={client ? (client.isHighSpeed ? 8000 : 1000) : activeProfile.pollingRate}
         onConnect={handleConnect}
         onDisconnect={handleDisconnect}
         packetLog={packetLog}
@@ -688,6 +714,7 @@ export function App() {
                   liveStreaming={liveStreaming}
                   onToggleLiveStream={handleToggleLiveStream}
                   connected={isConnected}
+                  isHighSpeed={Boolean(client?.isHighSpeed)}
                   flashProgress={flashProgress}
                   screenCanvasRef={screenCanvasRef}
                 />
