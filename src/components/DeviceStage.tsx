@@ -280,7 +280,7 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
             <button
               type="button"
               onClick={() => onNavigateTab('keybinds')}
-              title="Configure rotary knob"
+              title="Configure knob"
               className="absolute z-[5] rounded-full border-2 border-transparent hover:border-[var(--accent)] focus:outline-none transition-colors"
               style={{
                 left: `${PHOTO_BOUNDS.knob.left}%`,

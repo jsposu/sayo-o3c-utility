@@ -124,11 +124,11 @@ export const KeybindsPanel: React.FC<KeybindsPanelProps> = ({
         </div>
       </div>
 
-      {/* Rotary Knob */}
+      {/* Knob */}
       <div className="studio-card rounded-2xl p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-[17px] font-semibold tracking-tight">Rotary Knob</h2>
+            <h2 className="text-[17px] font-semibold tracking-tight">Knob</h2>
             <p className="mt-0.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
               CLICKABLE ENCODER
             </p>

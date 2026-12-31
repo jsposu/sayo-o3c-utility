@@ -56,6 +56,10 @@ function loadProfiles(): Profile[] {
             screensaver: p.screen?.screensaver || 'snowfall',
             sleepTimeoutMin: p.screen?.sleepTimeoutMin ?? 2,
           },
+          rgb: {
+            ...p.rgb,
+            rainbowDirection: p.rgb?.rainbowDirection || 'ltr',
+          },
         }));
       }
     }
@@ -256,6 +260,7 @@ export function App() {
     activeProfile.rgb.color,
     activeProfile.rgb.brightness,
     activeProfile.rgb.speed,
+    activeProfile.rgb.rainbowDirection,
   ]);
 
   const showToast = useCallback((msg: string) => {
@@ -431,6 +436,7 @@ export function App() {
             ...p,
             pollingRate: hs.deviceConfig?.pollingRate ?? (newClient.isHighSpeed ? 8000 : 1000),
             keys: nextKeys,
+            knob: hs.knob ? { ...p.knob, ...hs.knob } : p.knob,
             screen: {
               ...p.screen,
               sleepTimeoutMin: hs.deviceConfig?.sleepTimeoutMin ?? p.screen.sleepTimeoutMin ?? 2,

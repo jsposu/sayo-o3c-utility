@@ -1,5 +1,5 @@
 import React from 'react';
-import type { Profile, RgbConfig, RgbMode } from '../types';
+import type { Profile, RainbowDirection, RgbConfig, RgbMode } from '../types';
 import { ACCENT_SWATCHES } from '../data/presets';
 
 interface RgbPanelProps {
@@ -13,6 +13,12 @@ const MODES: Array<{ id: RgbMode; label: string }> = [
   { id: 'breathing', label: 'Breathing' },
   { id: 'rainbow', label: 'Rainbow' },
   { id: 'off', label: 'Off' },
+];
+
+const RAINBOW_DIRS: Array<{ id: RainbowDirection; label: string }> = [
+  { id: 'ltr', label: 'Left → Right' },
+  { id: 'rtl', label: 'Right → Left' },
+  { id: 'sync', label: 'Sync (All)' },
 ];
 
 export const RgbPanel: React.FC<RgbPanelProps> = ({
@@ -55,6 +61,34 @@ export const RgbPanel: React.FC<RgbPanelProps> = ({
           })}
         </div>
       </div>
+
+      {/* Rainbow direction selector */}
+      {rgb.mode === 'rainbow' && (
+        <div>
+          <span className="mb-2 block font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
+            Wave Direction
+          </span>
+          <div className="flex flex-wrap gap-2">
+            {RAINBOW_DIRS.map((d) => {
+              const active = (rgb.rainbowDirection || 'ltr') === d.id;
+              return (
+                <button
+                  key={d.id}
+                  type="button"
+                  onClick={() => onUpdateRgb({ rainbowDirection: d.id })}
+                  className={`rounded-lg border px-3.5 py-2 text-[12.5px] font-medium transition-all ${
+                    active
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                      : 'border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
+                  }`}
+                >
+                  {d.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Color swatches + picker */}
       {rgb.mode !== 'rainbow' && rgb.mode !== 'off' && (

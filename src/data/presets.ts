@@ -63,6 +63,7 @@ export const DEFAULT_PROFILES: Profile[] = [
       color: '#FF4D00',
       brightness: 70,
       speed: 6,
+      rainbowDirection: 'ltr',
     },
   },
   {
@@ -127,6 +128,7 @@ export const DEFAULT_PROFILES: Profile[] = [
       color: '#00D1FF',
       brightness: 65,
       speed: 5,
+      rainbowDirection: 'ltr',
     },
   },
   {
@@ -191,6 +193,7 @@ export const DEFAULT_PROFILES: Profile[] = [
       color: '#FFFFFF',
       brightness: 45,
       speed: 3,
+      rainbowDirection: 'ltr',
     },
   },
   {
@@ -255,6 +258,7 @@ export const DEFAULT_PROFILES: Profile[] = [
       color: '#FF4D00',
       brightness: 60,
       speed: 5,
+      rainbowDirection: 'ltr',
     },
   },
 ];

@@ -53,11 +53,14 @@ export interface ScreenConfig {
 
 export type RgbMode = 'static' | 'reactive' | 'breathing' | 'rainbow' | 'off';
 
+export type RainbowDirection = 'ltr' | 'rtl' | 'sync';
+
 export interface RgbConfig {
   mode: RgbMode;
   color: string;
   brightness: number; // 0 - 100
   speed: number;      // 1 - 10
+  rainbowDirection?: RainbowDirection;
 }
 
 export interface Profile {

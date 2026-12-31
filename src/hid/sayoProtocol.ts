@@ -1,4 +1,4 @@
-import type { KeyConfig, KeyId, PacketLogEntry, PollingRate, Profile, RgbConfig, ScreenConfig } from '../types';
+import type { KeyConfig, KeyId, KnobConfig, PacketLogEntry, PollingRate, Profile, RgbConfig, ScreenConfig } from '../types';
 import {
   extractGifFramesIfAnimated,
   renderScreensaverFrame,
@@ -26,6 +26,7 @@ export const CMD = {
   SAVE_ALL: 0x0d,
   KEY: 0x10,
   LIGHT: 0x11,
+  COLOR_TABLE: 0x12,
   HALL_INFO_UM: 0x15,
   ANALOG_KEY_2: 0x1c,
   KEY_STATUS: 0x1e,
@@ -124,6 +125,7 @@ export interface HardwareHandshake {
   info: SayoDeviceInfo;
   analogKeys: Record<KeyId, AnalogKeyRecord | null>;
   bindings: Record<KeyId, { binding: string; label: string } | null>;
+  knob: Partial<KnobConfig> | null;
   deviceConfig: HardwareDeviceConfig | null;
 }
 
@@ -171,7 +173,145 @@ const HID_KEYCODE_MAP: Record<number, [string, string]> = {
   0x42: ['F9', 'F9'], 0x43: ['F10', 'F10'], 0x44: ['F11', 'F11'], 0x45: ['F12', 'F12'],
   0x4f: ['ArrowRight', '→'], 0x50: ['ArrowLeft', '←'],
   0x51: ['ArrowDown', '↓'], 0x52: ['ArrowUp', '↑'],
+  0x2d: ['-', '-'], 0x2e: ['=', '='],
 };
+
+const KEY_NAME_TO_HID: Record<string, number> = Object.fromEntries(
+  Object.entries(HID_KEYCODE_MAP).map(([code, [name]]) => [name.toLowerCase(), Number(code)])
+);
+
+const MEDIA_ACTION_CODES: Record<string, number> = {
+  'brightness +': 0x01,
+  'brightness -': 0x02,
+  mute: 0x08,
+  'vol +': 0x0a,
+  'vol -': 0x0b,
+  'play/pause': 0x0c,
+  mediaplay: 0x0c,
+  'prev track': 0x0e,
+  mediaprev: 0x0e,
+  'next track': 0x0f,
+  medianext: 0x0f,
+};
+
+const MEDIA_CODE_TO_KNOB: Record<number, string> = {
+  0x01: 'Brightness +',
+  0x02: 'Brightness -',
+  0x08: 'Mute',
+  0x0a: 'Vol +',
+  0x0b: 'Vol -',
+  0x0c: 'Play/Pause',
+  0x0e: 'Prev Track',
+  0x0f: 'Next Track',
+};
+
+/**
+ * Encodes a keybind or knob action string into an 8-byte SayoDevice API_KEY_DATA (Fn0 at 0x10..0x17).
+ * Modes verified from sayodevice_protocol.xlsx Sheet 3:
+ *   0x01 = Keyboard [mod, key0, key1, key2]
+ *   0x02 = Mouse    [btn, dx, dy, wheel]
+ *   0x03 = Media    [mediaCode, repeat, 0, 0]
+ */
+function encodeKeyOrKnobAction(rawAction: string): Uint8Array | null {
+  const act = rawAction.trim();
+  const lower = act.toLowerCase();
+
+  // Media shortcuts
+  const mediaCode = MEDIA_ACTION_CODES[lower];
+  if (mediaCode !== undefined) {
+    return new Uint8Array([0x03, 0x00, 0x00, 0x00, mediaCode, 0x00, 0x00, 0x00]);
+  }
+
+  // Mouse wheel actions
+  if (lower === 'scroll up') {
+    return new Uint8Array([0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01]);
+  }
+  if (lower === 'scroll down') {
+    return new Uint8Array([0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff]);
+  }
+
+  // Named knob keyboard shortcuts
+  if (lower === 'zoom +') {
+    return new Uint8Array([0x01, 0x00, 0x00, 0x00, 0x01, 0x2e, 0x00, 0x00]); // Ctrl + =
+  }
+  if (lower === 'zoom -') {
+    return new Uint8Array([0x01, 0x00, 0x00, 0x00, 0x01, 0x2d, 0x00, 0x00]); // Ctrl + -
+  }
+  if (lower === 'reset 100%') {
+    return new Uint8Array([0x01, 0x00, 0x00, 0x00, 0x01, 0x27, 0x00, 0x00]); // Ctrl + 0
+  }
+  if (lower === 'frame -') {
+    return new Uint8Array([0x01, 0x00, 0x00, 0x00, 0x00, 0x50, 0x00, 0x00]); // ArrowLeft
+  }
+  if (lower === 'frame +') {
+    return new Uint8Array([0x01, 0x00, 0x00, 0x00, 0x00, 0x4f, 0x00, 0x00]); // ArrowRight
+  }
+
+  // Generic keyboard combo (e.g. "Ctrl+Z", "Shift+A", "Space", "ArrowUp")
+  let mod = 0;
+  const parts = act.split('+').map((p) => p.trim()).filter(Boolean);
+  let keyPart = parts.pop() || '';
+  for (const p of parts) {
+    const pl = p.toLowerCase();
+    if (pl === 'ctrl' || pl === 'control') mod |= 0x01;
+    else if (pl === 'shift') mod |= 0x02;
+    else if (pl === 'alt') mod |= 0x04;
+    else if (pl === 'gui' || pl === 'meta' || pl === 'win') mod |= 0x08;
+  }
+  if (keyPart.toLowerCase() === 'spc') keyPart = 'space';
+  const hid = KEY_NAME_TO_HID[keyPart.toLowerCase()];
+  if (hid === undefined) return null;
+  return new Uint8Array([0x01, 0x00, 0x00, 0x00, mod, hid, 0x00, 0x00]);
+}
+
+function decodeKnobAction(data: Uint8Array): string | null {
+  if (data.length < 0x18) return null;
+  const mode = data[0x10];
+  if (mode === 0x03) {
+    return MEDIA_CODE_TO_KNOB[data[0x14]] ?? null;
+  }
+  if (mode === 0x02) {
+    const wheel = data[0x17];
+    if (wheel === 0x01) return 'Scroll Up';
+    if (wheel === 0xff) return 'Scroll Down';
+    return null;
+  }
+  if (mode === 0x01) {
+    const mod = data[0x14];
+    const hid = data[0x15];
+    if (mod === 0x01 && hid === 0x2e) return 'Zoom +';
+    if (mod === 0x01 && hid === 0x2d) return 'Zoom -';
+    if (mod === 0x01 && hid === 0x27) return 'Reset 100%';
+    const mapped = HID_KEYCODE_MAP[hid];
+    if (mapped) return mapped[0];
+  }
+  return null;
+}
+
+function decodeKeyBinding(data: Uint8Array): { binding: string; label: string } | null {
+  if (data.length < 0x16) return null;
+  const mode = data[0x10];
+  if (mode === 0x03) {
+    const code = data[0x14];
+    if (code === 0x0e) return { binding: 'MediaPrev', label: 'PREV' };
+    if (code === 0x0c) return { binding: 'MediaPlay', label: 'PLAY' };
+    if (code === 0x0f) return { binding: 'MediaNext', label: 'NEXT' };
+    return null;
+  }
+  if (mode === 0x01) {
+    const mod = data[0x14];
+    const hid = data[0x15];
+    const mapped = HID_KEYCODE_MAP[hid];
+    if (!mapped) return null;
+    if (mod & 0x01) {
+      const b = `Ctrl+${mapped[0]}`;
+      const lbl = mapped[0] === 'Z' ? 'UNDO' : mapped[0] === 'C' ? 'COPY' : mapped[0] === 'V' ? 'PASTE' : b.slice(0, 5);
+      return { binding: b, label: lbl };
+    }
+    return { binding: mapped[0], label: mapped[1] };
+  }
+  return null;
+}
 
 let logSeq = 1;
 
@@ -654,7 +794,10 @@ export class SayoClient {
   private pending: PendingWaiter | null = null;
   private echoSeq = 0x12;
   private analogCache: Partial<Record<number, AnalogKeyRecord>> = {};
+  private keyCache: Partial<Record<number, Uint8Array>> = {};
   private lightCache: Partial<Record<number, Uint8Array>> = {};
+  private colorTableIndices: number[] = [];
+  private colorTableSize = 32;
   private deviceConfigCache: Uint8Array | null = null;
   private originalScreenLayers: Uint8Array[] = [];
   private screenLayerCount = 16;
@@ -854,30 +997,68 @@ export class SayoClient {
         }
       }
 
-      // Read real key bindings (0x10)
+      // Read real key bindings (0..2) AND knob actions (3=press, 4=left, 5=right) via CMD 0x10
       const bindings: Record<KeyId, { binding: string; label: string } | null> = {
         K1: null,
         K2: null,
         K3: null,
       };
+      const knob: Partial<KnobConfig> = {};
       try {
-        const keyRes = await this.transactBatched([
-          { cmdId: CMD.KEY, index: 0 },
-          { cmdId: CMD.KEY, index: 1 },
-          { cmdId: CMD.KEY, index: 2 },
-        ]);
-        for (let i = 0; i < 3; i++) {
+        const keyRes = await this.transactBatched(
+          [0, 1, 2, 3, 4, 5].map((i) => ({ cmdId: CMD.KEY, index: i })),
+          320
+        );
+        for (let i = 0; i < 6; i++) {
           const kp = keyRes.find((r) => r.cmdId === CMD.KEY && r.index === i);
-          if (kp && kp.status === 0 && kp.data.length > 0x15) {
-            const hidCode = kp.data[0x15];
-            const mapped = HID_KEYCODE_MAP[hidCode];
-            if (mapped) {
-              bindings[keyIds[i]] = { binding: mapped[0], label: mapped[1] };
+          if (!kp || kp.status !== 0 || kp.data.length < 0x18) continue;
+          this.keyCache[i] = kp.data.slice();
+          if (i < 3) {
+            bindings[keyIds[i]] = decodeKeyBinding(kp.data);
+          } else {
+            const act = decodeKnobAction(kp.data);
+            if (act) {
+              if (i === 3) knob.press = act;
+              else if (i === 4) knob.rotateLeft = act;
+              else if (i === 5) knob.rotateRight = act;
             }
           }
         }
+        this.onLog(
+          makePacketLog(
+            'RX',
+            null,
+            `CMD 0x10 loaded: Knob L=${knob.rotateLeft ?? '?'} / R=${knob.rotateRight ?? '?'} / Press=${knob.press ?? '?'}`
+          )
+        );
       } catch {
         // Optional
+      }
+
+      // Probe available ColorTable (CMD 0x12) palette slots for directional Rainbow Wave
+      try {
+        const ctRes = await this.transactBatched(
+          [0, 1, 2, 3, 4, 5].map((i) => ({ cmdId: CMD.COLOR_TABLE, index: i })),
+          280
+        );
+        const found: number[] = [];
+        for (let i = 0; i < 6; i++) {
+          const cp = ctRes.find((r) => r.cmdId === CMD.COLOR_TABLE && r.index === i);
+          if (cp && cp.status === 0 && cp.data.length >= 20) {
+            found.push(i);
+            this.colorTableSize = cp.data.length;
+          }
+        }
+        this.colorTableIndices = found;
+        this.onLog(
+          makePacketLog(
+            'RX',
+            null,
+            `CMD 0x12 palettes: [${found.join(', ') || 'none'}] × ${this.colorTableSize}B`
+          )
+        );
+      } catch {
+        // Optional probe
       }
 
       // Cache original onboard ScreenMain (0x22) layers 0..15 and detect exact count + byte size
@@ -943,6 +1124,7 @@ export class SayoClient {
         info: { modelCode, firmwareVersion, firmwareHex: fwHex, apiList, name, lcdWidth, lcdHeight, lcdHz },
         analogKeys,
         bindings,
+        knob: Object.keys(knob).length > 0 ? knob : null,
         deviceConfig,
       };
     });
@@ -1037,7 +1219,10 @@ export class SayoClient {
         }
       }
 
-      // Safe read-modify-write for key LEDs (0x11)
+      // Safe read-modify-write for keybinds (0..2) and knob actions (3=press, 4=left, 5=right)
+      await this.writeKeybindsAndKnobInternal(profile);
+
+      // Safe read-modify-write for key LEDs (0x11) + directional rainbow palettes (0x12)
       await this.writeRgbInternal(profile.rgb);
 
       // Safe read-modify-write for USB polling rate (0x03 offset 22)
@@ -1172,6 +1357,69 @@ export class SayoClient {
     });
   }
 
+  private async writeKeybindsAndKnobInternal(profile: Profile): Promise<void> {
+    const missing = [0, 1, 2, 3, 4, 5].filter((idx) => !this.keyCache[idx]);
+    if (missing.length > 0) {
+      try {
+        const rd = await this.transactBatched(
+          missing.map((idx) => ({ cmdId: CMD.KEY, index: idx })),
+          300
+        );
+        for (const idx of missing) {
+          const kp = rd.find((r) => r.cmdId === CMD.KEY && r.index === idx);
+          if (kp && kp.status === 0 && kp.data.length >= 0x18) {
+            this.keyCache[idx] = kp.data.slice();
+          }
+        }
+      } catch {
+        // continue with cached slots
+      }
+    }
+
+    const targets: Array<[number, string, string]> = [
+      [0, 'K1', profile.keys.K1.binding],
+      [1, 'K2', profile.keys.K2.binding],
+      [2, 'K3', profile.keys.K3.binding],
+      [3, 'Knob Press', profile.knob.press],
+      [4, 'Knob Left', profile.knob.rotateLeft],
+      [5, 'Knob Right', profile.knob.rotateRight],
+    ];
+
+    for (const [idx, label, action] of targets) {
+      const cached = this.keyCache[idx];
+      const fn0 = encodeKeyOrKnobAction(action);
+      if (!cached || !fn0) continue;
+
+      let differs = false;
+      for (let b = 0; b < 8; b++) {
+        if (cached[0x10 + b] !== fn0[b]) {
+          differs = true;
+          break;
+        }
+      }
+      if (!differs) continue;
+
+      const out = cached.slice();
+      out.set(fn0, 0x10);
+      const res = await this.transactRaw([{ cmdId: CMD.KEY, index: idx, data: out }], 350);
+      const ack = res.find((r) => r.cmdId === CMD.KEY && r.index === idx);
+      if (ack && ack.status === 0) {
+        this.keyCache[idx] = ack.data.length >= 0x18 ? ack.data.slice() : out;
+        this.onLog(
+          makePacketLog('TX', fn0, `Write ${label} OK → ${action} (CMD 0x10 idx ${idx})`)
+        );
+      } else {
+        this.onLog(
+          makePacketLog(
+            'INFO',
+            fn0,
+            `Write ${label} failed (status=0x${(ack?.status ?? 0xff).toString(16).toUpperCase()})`
+          )
+        );
+      }
+    }
+  }
+
   private async writeRgbInternal(rgb: RgbConfig): Promise<void> {
     const base = hexToRgb(rgb.color);
     const scale = rgb.mode === 'off' ? 0 : Math.max(0, Math.min(100, rgb.brightness)) / 100;
@@ -1202,10 +1450,12 @@ export class SayoClient {
     let eventByte = 0x00;
     let lightTime = 0x64;
     let darkTime = 0x64;
-    let tableNum = 0;
+    let tableNums: [number, number, number] = [0, 0, 0];
     let outR = r;
     let outG = g;
     let outB = b;
+
+    const dir = rgb.rainbowDirection || 'ltr';
 
     switch (rgb.mode) {
       case 'static':
@@ -1220,14 +1470,63 @@ export class SayoClient {
         modeByte = packSayoLedMode(rgb.speed, 0, 0x02); // BREATHING
         eventByte = 0x00;
         break;
-      case 'rainbow':
-        modeByte = packSayoLedMode(rgb.speed, 1, 0x04); // WAVE looping built-in rainbow palette #1
+      case 'rainbow': {
+        modeByte = packSayoLedMode(rgb.speed, 1, 0x04); // WAVE looping color table
         eventByte = 0x00;
-        tableNum = 1;
         outR = Math.round(255 * scale);
         outG = Math.round(255 * scale);
         outB = Math.round(255 * scale);
+
+        const palScale = rgb.brightness > 0 ? Math.max(0.05, scale) : 0;
+        const stops: Array<[number, number, number]> = [
+          [255, 0, 0],     // Red
+          [255, 220, 0],   // Yellow
+          [0, 255, 60],    // Green
+          [0, 220, 255],   // Cyan
+          [0, 60, 255],    // Blue
+          [220, 0, 255],   // Magenta
+        ];
+        const buildTable = (shift: number): Uint8Array => {
+          const tbl = new Uint8Array(Math.max(this.colorTableSize, 2 + stops.length * 3));
+          tbl[0] = stops.length;
+          tbl[1] = 0;
+          for (let s = 0; s < stops.length; s++) {
+            const [sr, sg, sb] = stops[(s + shift) % stops.length];
+            tbl[2 + s * 3] = Math.round(sr * palScale);
+            tbl[2 + s * 3 + 1] = Math.round(sg * palScale);
+            tbl[2 + s * 3 + 2] = Math.round(sb * palScale);
+          }
+          return tbl;
+        };
+
+        const avail = this.colorTableIndices;
+        const slots: [number, number, number] =
+          avail.includes(1) && avail.includes(2) && avail.includes(3)
+            ? [1, 2, 3]
+            : avail.length >= 3
+              ? [avail[0], avail[1], avail[2]]
+              : [avail[0] ?? 1, avail[0] ?? 1, avail[0] ?? 1];
+
+        try {
+          if (dir === 'sync' || slots[0] === slots[1]) {
+            await this.transactRaw([{ cmdId: CMD.COLOR_TABLE, index: slots[0], data: buildTable(0) }], 280);
+            tableNums = [slots[0], slots[0], slots[0]];
+          } else {
+            await this.transactBatched(
+              [
+                { cmdId: CMD.COLOR_TABLE, index: slots[0], data: buildTable(0) },
+                { cmdId: CMD.COLOR_TABLE, index: slots[1], data: buildTable(5) },
+                { cmdId: CMD.COLOR_TABLE, index: slots[2], data: buildTable(4) },
+              ],
+              320
+            );
+            tableNums = dir === 'rtl' ? [slots[2], slots[1], slots[0]] : [slots[0], slots[1], slots[2]];
+          }
+        } catch {
+          tableNums = [1, 1, 1];
+        }
         break;
+      }
       case 'off':
         modeByte = packSayoLedMode(3, 0, 0x00);
         eventByte = 0x00;
@@ -1252,7 +1551,7 @@ export class SayoClient {
       out[0x14] = outR;
       out[0x15] = outG;
       out[0x16] = outB;
-      out[0x17] = tableNum;
+      out[0x17] = tableNums[i];
       this.lightCache[i] = out;
       writeCmds.push({ cmdId: CMD.LIGHT, index: i, data: out });
     }
@@ -1267,8 +1566,10 @@ export class SayoClient {
       this.onLog(
         makePacketLog(
           'TX',
-          new Uint8Array([modeByte, eventByte, lightTime, darkTime, outR, outG, outB, tableNum]),
-          `RGB ${rgb.mode.toUpperCase()} (${outR},${outG},${outB}) @ ${rgb.brightness}% → K1..K3`
+          new Uint8Array([modeByte, eventByte, lightTime, darkTime, outR, outG, outB, tableNums[0]]),
+          rgb.mode === 'rainbow'
+            ? `RGB RAINBOW (${dir.toUpperCase()}) tbl=[${tableNums.join(',')}] @ ${rgb.brightness}% → K1..K3`
+            : `RGB ${rgb.mode.toUpperCase()} (${outR},${outG},${outB}) @ ${rgb.brightness}% → K1..K3`
         )
       );
     } catch (err) {
