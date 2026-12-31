@@ -1,4 +1,4 @@
-import type { KeyConfig, KeyId, PacketLogEntry, Profile, RgbConfig } from '../types';
+import type { KeyConfig, KeyId, PacketLogEntry, Profile, RgbConfig, ScreenConfig } from '../types';
 
 export const SAYO_VID = 0x8089;
 export const SAYO_O3C_PID = 0x0009;
@@ -22,6 +22,7 @@ export const CMD = {
   HALL_INFO_UM: 0x15,
   ANALOG_KEY_2: 0x1c,
   KEY_STATUS: 0x1e,
+  SCREEN_MAIN: 0x22,
   DISPLAY: 0x25,
   DISPLAY_OVERRIDE: 0x3e,
 } as const;
@@ -356,6 +357,70 @@ function packSayoLedMode(speed: number, colorMode: number, mode: number): number
   return ((speedBits & 0x3) << 6) | ((colorMode & 0x3) << 4) | (mode & 0x0f);
 }
 
+function hexToRgb565(hex: string): number {
+  const { r, g, b } = hexToRgb(hex);
+  return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+}
+
+// Verified 56-byte CMD 0x22 (ScreenMain) layer builders (observed on O3C FW 0x090C)
+function buildNullLayer(): Uint8Array {
+  return new Uint8Array(56);
+}
+
+function buildClearLayer(color565: number): Uint8Array {
+  const b = new Uint8Array(56);
+  b[0] = 0xff; // Clear screen
+  writeU16LE(b, 4, 160);
+  writeU16LE(b, 6, 80);
+  writeU16LE(b, 12, color565);
+  return b;
+}
+
+function buildAsciiLayer(text: string, x: number, y: number, color565: number): Uint8Array {
+  const b = new Uint8Array(56);
+  b[0] = 0x04; // ASCII text
+  b[4] = 0x01; // font
+  b[5] = 0x01; // scale
+  writeU16LE(b, 8, x);
+  writeU16LE(b, 10, y);
+  writeU16LE(b, 12, color565);
+  const clean = text.slice(0, 34);
+  for (let i = 0; i < clean.length; i++) {
+    b[20 + i] = clean.charCodeAt(i) & 0x7f;
+  }
+  return b;
+}
+
+function buildWidgetLayer(
+  subIndex: number,
+  widgetId: number,
+  x: number,
+  y: number,
+  color565: number
+): Uint8Array {
+  const b = new Uint8Array(56);
+  b[0] = 0x02; // Widget
+  b[1] = subIndex & 0xff;
+  b[4] = widgetId & 0xff; // 1=vertical pressure, 4=native BongoCat, 6=clock
+  b[5] = 0x01;
+  writeU16LE(b, 8, x);
+  writeU16LE(b, 10, y);
+  writeU16LE(b, 12, color565);
+  return b;
+}
+
+function buildCounterLayer(keyIndex: number, x: number, y: number, color565: number): Uint8Array {
+  const b = new Uint8Array(56);
+  b[0] = 0x03; // Counter
+  b[1] = keyIndex & 0xff;
+  b[5] = 0x01;
+  b[6] = 0x06;
+  writeU16LE(b, 8, x);
+  writeU16LE(b, 10, y);
+  writeU16LE(b, 12, color565);
+  return b;
+}
+
 interface PendingWaiter {
   echo: number;
   resolve: (cmds: ParsedV2SubPacket[]) => void;
@@ -374,6 +439,7 @@ export class SayoClient {
   private echoSeq = 0x12;
   private analogCache: Partial<Record<number, AnalogKeyRecord>> = {};
   private lightCache: Partial<Record<number, Uint8Array>> = {};
+  private originalScreenLayers: Uint8Array[] = [];
   private closed = false;
   private inputHandler: (ev: Event) => void;
 
@@ -555,6 +621,24 @@ export class SayoClient {
         // Optional
       }
 
+      // Cache original onboard ScreenMain (0x22) layers 0..7 so user can inspect/restore later
+      try {
+        const scRes = await this.transactRaw(
+          [0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({ cmdId: CMD.SCREEN_MAIN, index: i })),
+          300
+        );
+        const cached: Uint8Array[] = [];
+        for (let i = 0; i < 8; i++) {
+          const sp = scRes.find((r) => r.cmdId === CMD.SCREEN_MAIN && r.index === i);
+          if (sp && sp.status === 0 && sp.data.length === 56) {
+            cached.push(sp.data.slice());
+          }
+        }
+        if (cached.length === 8) this.originalScreenLayers = cached;
+      } catch {
+        // Optional cache
+      }
+
       return {
         info: { modelCode, firmwareVersion, firmwareHex: fwHex, apiList, name, lcdWidth, lcdHeight, lcdHz },
         analogKeys,
@@ -577,6 +661,24 @@ export class SayoClient {
       );
       const p = res.find((r) => r.cmdId === CMD.HALL_INFO_UM && r.index === 0x01);
       if (!p || p.data.length < 6) return null;
+      // Cache original onboard ScreenMain (0x22) layers 0..7 so user can inspect/restore later
+      try {
+        const scRes = await this.transactRaw(
+          [0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({ cmdId: CMD.SCREEN_MAIN, index: i })),
+          300
+        );
+        const cached: Uint8Array[] = [];
+        for (let i = 0; i < 8; i++) {
+          const sp = scRes.find((r) => r.cmdId === CMD.SCREEN_MAIN && r.index === i);
+          if (sp && sp.status === 0 && sp.data.length === 56) {
+            cached.push(sp.data.slice());
+          }
+        }
+        if (cached.length === 8) this.originalScreenLayers = cached;
+      } catch {
+        // Optional cache
+      }
+
       return {
         K1: Math.min(4.0, readU16LE(p.data, 0) / 1000),
         K2: Math.min(4.0, readU16LE(p.data, 2) / 1000),
@@ -846,6 +948,85 @@ export class SayoClient {
   }
 
   /**
+   * Saves a native layout (CMD 0x22 layers 0..7 + CMD 0x0D commit) permanently into O3C flash.
+   * Persists even after unplugging USB or closing the browser!
+   */
+  async savePermanentScreen(screen: ScreenConfig): Promise<void> {
+    return this.enqueue(async () => {
+      // Exit any active 0x3E stream override first so the onboard layers become visible immediately
+      await this.sendFireAndForget(
+        [{ cmdId: CMD.DISPLAY_OVERRIDE, index: 0, data: new Uint8Array([0, 0, 0, 0, 0]) }],
+        0x04
+      );
+
+      const accent565 = hexToRgb565(screen.accentColor || '#FF4D00');
+      const tag = (screen.gamerTag || 'SAYO // O3C').trim();
+      let layers: Uint8Array[];
+
+      if (screen.template === 'bongo_cat') {
+        layers = [
+          buildClearLayer(0x0000),
+          buildWidgetLayer(0, 4, 0, 0, accent565), // Native built-in Bongo Cat widget!
+          buildAsciiLayer(tag, 4, 2, accent565),
+          buildCounterLayer(0, 0, 62, accent565),
+          buildCounterLayer(1, 56, 62, accent565),
+          buildCounterLayer(2, 112, 62, accent565),
+          buildNullLayer(),
+          buildNullLayer(),
+        ];
+      } else if (screen.template === 'minimal_clock') {
+        layers = [
+          buildClearLayer(0x0000),
+          buildAsciiLayer(tag, 12, 4, accent565),
+          buildWidgetLayer(0, 6, 8, 22, accent565), // Native clock widget
+          buildNullLayer(),
+          buildNullLayer(),
+          buildNullLayer(),
+          buildNullLayer(),
+          buildNullLayer(),
+        ];
+      } else {
+        // Default high-contrast HUD: Gamer Tag + 3 Vertical Key Pressure Bars + 3 Key Counters
+        layers = [
+          buildClearLayer(0x0000),
+          buildAsciiLayer(tag, 12, 2, accent565),
+          buildWidgetLayer(0, 1, 19, 20, accent565),
+          buildWidgetLayer(1, 1, 69, 20, accent565),
+          buildWidgetLayer(2, 1, 119, 20, accent565),
+          buildCounterLayer(0, 0, 60, accent565),
+          buildCounterLayer(1, 56, 60, accent565),
+          buildCounterLayer(2, 112, 60, accent565),
+        ];
+      }
+
+      // Send 8 layers in two 1024B packets (4 layers * 60B = 240B each)
+      await this.transactRaw(
+        [0, 1, 2, 3].map((i) => ({ cmdId: CMD.SCREEN_MAIN, index: i, data: layers[i] })),
+        400
+      );
+      await this.transactRaw(
+        [4, 5, 6, 7].map((i) => ({ cmdId: CMD.SCREEN_MAIN, index: i, data: layers[i] })),
+        400
+      );
+
+      // Commit to SPI flash permanently (0x0D with magic 0x7296)
+      const savePayload = new Uint8Array([0x96, 0x72]);
+      const saveRes = await this.transactRaw(
+        [{ cmdId: CMD.SAVE_ALL, index: 0, data: savePayload }],
+        600
+      );
+      const ack = saveRes.find((r) => r.cmdId === CMD.SAVE_ALL);
+      this.onLog(
+        makePacketLog(
+          ack && ack.status === 0 ? 'RX' : 'INFO',
+          savePayload,
+          `Permanent screen "${screen.template}" saved to O3C flash (0x22 + 0x0D)`
+        )
+      );
+    });
+  }
+
+  /**
    * Exits direct display override (0x3E payload byte = 0x00) to restore the O3C's native screen.
    */
   async exitScreenOverride(): Promise<void> {
@@ -855,7 +1036,11 @@ export class SayoClient {
         0x04
       );
       this.onLog(
-        makePacketLog('TX', new Uint8Array([0x22, 0x04, 0x3e, 0x00, 0x00]), 'Restored native O3C screen (0x3E exit)')
+        makePacketLog(
+          'TX',
+          new Uint8Array([0x22, 0x04, 0x3e, 0x00, 0x00]),
+          `Restored onboard O3C screen (0x3E exit${this.originalScreenLayers.length ? ', backup cached' : ''})`
+        )
       );
     });
   }

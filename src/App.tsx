@@ -67,6 +67,7 @@ export function App() {
   const [udevHintVisible, setUdevHintVisible] = useState(false);
   const [packetLog, setPacketLog] = useState<PacketLogEntry[]>([]);
   const [flashProgress, setFlashProgress] = useState<number | null>(null);
+  const [screenHold, setScreenHold] = useState(false);
   const [liveStreaming, setLiveStreaming] = useState(false);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -144,34 +145,37 @@ export function App() {
     };
   }, [client, liveStreaming]);
 
-  // Real live screen streaming loop (~10-12 FPS over 0x3E + 0x25 BGR565)
+  // Screen hold / live streaming loop over 0x3E + 0x25 BGR565:
+  // - liveStreaming: ~11 FPS (90 ms) for smooth animations (Bongo Cat, Stats HUD, Pulse Wave)
+  // - screenHold:    keepalive every 450 ms to defeat O3C's ~1-second hardware streaming watchdog!
   useEffect(() => {
-    if (!client || !liveStreaming) return;
+    if (!client || (!liveStreaming && !screenHold)) return;
 
     let cancelled = false;
     let timer = 0;
 
-    const stream = async () => {
+    const pushLoop = async () => {
       if (cancelled) return;
       if (!busyIoRef.current && screenCanvasRef.current) {
         try {
           await client.flashScreenFrame(screenCanvasRef.current, undefined, true);
         } catch {
           setLiveStreaming(false);
+          setScreenHold(false);
           return;
         }
       }
       if (!cancelled) {
-        timer = window.setTimeout(stream, 85);
+        timer = window.setTimeout(pushLoop, liveStreaming ? 90 : 450);
       }
     };
 
-    stream();
+    pushLoop();
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [client, liveStreaming]);
+  }, [client, liveStreaming, screenHold]);
 
   // Real live RGB push when editing RGB settings while connected (debounced 140ms)
   const rgbInitializedRef = useRef(false);
@@ -353,6 +357,7 @@ export function App() {
 
   const handleDisconnect = async () => {
     setLiveStreaming(false);
+    setScreenHold(false);
     if (client) {
       await client.close().catch(() => {});
       setClient(null);
@@ -433,7 +438,8 @@ export function App() {
     try {
       if (client) {
         await client.flashScreenFrame(screenCanvasRef.current, (pct) => setFlashProgress(pct));
-        showToast('160×80 frame sent to your SayoDevice O3C!');
+        setScreenHold(true);
+        showToast('Holding 160×80 frame on your O3C (auto-refresh defeats 1s timeout)');
       } else {
         await simulateFlashScreen((pct) => setFlashProgress(pct), appendLog);
         showToast('160×80 flash simulated (connect via USB to write real O3C)');
@@ -448,13 +454,33 @@ export function App() {
     }
   };
 
+  const handleSavePermanentScreen = async () => {
+    if (!client) return;
+    setLiveStreaming(false);
+    setScreenHold(false);
+    setSaving(true);
+    busyIoRef.current = true;
+    try {
+      await client.savePermanentScreen(activeProfile.screen);
+      showToast('Native layout saved permanently to O3C flash (stays even unplugged!)');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Permanent save failed';
+      appendLog(makePacketLog('INFO', null, `Screen save error: ${msg}`));
+      showToast(`Screen save error: ${msg}`);
+    } finally {
+      busyIoRef.current = false;
+      setSaving(false);
+    }
+  };
+
   const handleRestoreNativeScreen = async () => {
     if (!client) return;
     setLiveStreaming(false);
+    setScreenHold(false);
     busyIoRef.current = true;
     try {
       await client.exitScreenOverride();
-      showToast('Restored native SayoDevice O3C screen');
+      showToast('Restored onboard SayoDevice O3C screen');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to restore screen');
     } finally {
@@ -573,7 +599,9 @@ export function App() {
                 onUpdatePollingRate={handleUpdatePollingRate}
                 onSelectScreenTemplate={(tpl) => handleUpdateScreen({ template: tpl })}
                 onFlashScreen={handleFlashScreen}
+                onSavePermanentScreen={handleSavePermanentScreen}
                 onRestoreNativeScreen={handleRestoreNativeScreen}
+                screenHold={screenHold}
                 liveStreaming={liveStreaming}
                 onToggleLiveStream={handleToggleLiveStream}
                 onSaveProfile={handleSaveProfile}
@@ -590,7 +618,9 @@ export function App() {
                 telemetry={snapshot}
                 onUpdateScreen={handleUpdateScreen}
                 onFlashScreen={handleFlashScreen}
+                onSavePermanentScreen={handleSavePermanentScreen}
                 onRestoreNativeScreen={handleRestoreNativeScreen}
+                screenHold={screenHold}
                 liveStreaming={liveStreaming}
                 onToggleLiveStream={handleToggleLiveStream}
                 connected={Boolean(client)}

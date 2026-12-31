@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { Download, Grid3X3, Radio, RotateCcw, RotateCw, Upload, Zap } from 'lucide-react';
+import { Download, Grid3X3, Radio, RotateCcw, RotateCw, Save, Upload, Zap } from 'lucide-react';
 import type { Profile, ScreenConfig, ScreenTemplateId, TelemetrySnapshot } from '../types';
 import { ACCENT_SWATCHES } from '../data/presets';
 import { ScreenCanvas } from './ScreenCanvas';
@@ -11,7 +11,9 @@ interface DisplayStudioPanelProps {
   telemetry: TelemetrySnapshot;
   onUpdateScreen: (patch: Partial<ScreenConfig>) => void;
   onFlashScreen: () => void;
+  onSavePermanentScreen: () => void;
   onRestoreNativeScreen: () => void;
+  screenHold: boolean;
   liveStreaming: boolean;
   onToggleLiveStream: () => void;
   connected: boolean;
@@ -33,7 +35,9 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
   telemetry,
   onUpdateScreen,
   onFlashScreen,
+  onSavePermanentScreen,
   onRestoreNativeScreen,
+  screenHold,
   liveStreaming,
   onToggleLiveStream,
   connected,
@@ -229,63 +233,91 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
       </div>
 
       {/* Actions */}
-      <div className="flex flex-wrap gap-2 border-t border-[var(--border)] pt-5">
-        <button
-          type="button"
-          disabled={flashProgress !== null}
-          onClick={onFlashScreen}
-          className="relative flex flex-1 min-w-[150px] items-center justify-center gap-2 overflow-hidden rounded-lg bg-[var(--accent)] px-4 py-2.5 text-[13px] font-semibold text-white hover:bg-[var(--accent-hover)] transition-colors"
-        >
-          {flashProgress !== null && (
-            <span className="absolute inset-y-0 left-0 bg-black/20" style={{ width: `${flashProgress}%` }} />
-          )}
-          <Zap className="relative h-4 w-4" />
-          <span className="relative">{flashProgress !== null ? `Flashing… ${flashProgress}%` : 'Flash Screen'}</span>
-        </button>
+      <div className="space-y-2.5 border-t border-[var(--border)] pt-5">
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={flashProgress !== null}
+            onClick={onFlashScreen}
+            title="Sends this exact 160×80 frame to the O3C and automatically refreshes it every 450ms so the hardware watchdog never clears it"
+            className="relative flex flex-1 min-w-[150px] items-center justify-center gap-2 overflow-hidden rounded-lg bg-[var(--accent)] px-4 py-2.5 text-[13px] font-semibold text-white hover:bg-[var(--accent-hover)] transition-colors"
+          >
+            {flashProgress !== null && (
+              <span className="absolute inset-y-0 left-0 bg-black/20" style={{ width: `${flashProgress}%` }} />
+            )}
+            <Zap className="relative h-4 w-4" />
+            <span className="relative flex items-center gap-1.5">
+              {flashProgress !== null ? (
+                `Flashing… ${flashProgress}%`
+              ) : screenHold ? (
+                <>
+                  <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
+                  Holding on O3C
+                </>
+              ) : (
+                'Flash Screen'
+              )}
+            </span>
+          </button>
 
-        <button
-          type="button"
-          disabled={!connected}
-          onClick={onToggleLiveStream}
-          title="Continuously stream animated templates (Bongo Cat, Stats HUD, etc.) to your O3C screen"
-          className={`flex items-center gap-1.5 rounded-lg border px-3 py-2.5 font-mono text-[11px] font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
-            liveStreaming
-              ? 'border-emerald-500 bg-emerald-500/15 text-emerald-500'
-              : 'border-[var(--border-strong)] bg-[var(--bg-chip)] text-[var(--text-primary)] hover:border-[var(--accent)]'
-          }`}
-        >
-          <Radio className={`h-3.5 w-3.5 ${liveStreaming ? 'animate-pulse' : ''}`} />
-          <span>{liveStreaming ? 'Stop Stream' : 'Live Stream'}</span>
-        </button>
+          <button
+            type="button"
+            disabled={!connected}
+            onClick={onToggleLiveStream}
+            title="Continuously stream animated templates (Bongo Cat, Stats HUD, etc.) at ~11 FPS to your O3C screen"
+            className={`flex items-center gap-1.5 rounded-lg border px-3 py-2.5 font-mono text-[11px] font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+              liveStreaming
+                ? 'border-emerald-500 bg-emerald-500/15 text-emerald-500'
+                : 'border-[var(--border-strong)] bg-[var(--bg-chip)] text-[var(--text-primary)] hover:border-[var(--accent)]'
+            }`}
+          >
+            <Radio className={`h-3.5 w-3.5 ${liveStreaming ? 'animate-pulse' : ''}`} />
+            <span>{liveStreaming ? 'Stop Stream' : 'Live Stream'}</span>
+          </button>
 
-        <button
-          type="button"
-          disabled={!connected}
-          onClick={onRestoreNativeScreen}
-          title="Restore the O3C native built-in screen (0x3E exit)"
-          className="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-3 py-2.5 font-mono text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-40 disabled:cursor-not-allowed"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          <span>Native</span>
-        </button>
+          <button
+            type="button"
+            disabled={!connected}
+            onClick={onSavePermanentScreen}
+            title="Save native layout (Gamer Tag, accent color, Bongo Cat / Pressure Bars / Clock) permanently to O3C flash (stays even unplugged)"
+            className="flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] px-3 py-2.5 font-mono text-[11px] font-semibold text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          >
+            <Save className="h-3.5 w-3.5" />
+            <span>Save Permanent</span>
+          </button>
 
-        <button
-          type="button"
-          onClick={handleExportPng}
-          className="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-chip)] px-3 py-2.5 font-mono text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
-        >
-          <Download className="h-3.5 w-3.5" />
-          <span>PNG</span>
-        </button>
+          <button
+            type="button"
+            disabled={!connected}
+            onClick={onRestoreNativeScreen}
+            title="Stop hold/stream and restore the onboard O3C screen (0x3E exit)"
+            className="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-3 py-2.5 font-mono text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>Native</span>
+          </button>
 
-        <button
-          type="button"
-          onClick={handleExportBin}
-          className="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-chip)] px-3 py-2.5 font-mono text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
-        >
-          <Download className="h-3.5 w-3.5" />
-          <span>.bin</span>
-        </button>
+          <button
+            type="button"
+            onClick={handleExportPng}
+            className="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-chip)] px-3 py-2.5 font-mono text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>PNG</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportBin}
+            className="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-chip)] px-3 py-2.5 font-mono text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>.bin</span>
+          </button>
+        </div>
+        <p className="text-[11px] text-[var(--text-muted)]">
+          <strong className="text-[var(--text-secondary)]">Flash Screen</strong> auto-refreshes every 450 ms so the O3C&apos;s ~1s streaming watchdog never clears your custom image while connected. <strong className="text-[var(--text-secondary)]">Save Permanent</strong> writes native widgets (Bongo Cat, Pressure Bars, Clock, Gamer Tag) straight into O3C flash so they stay even when unplugged.
+        </p>
       </div>
     </div>
   );

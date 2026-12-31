@@ -13,7 +13,9 @@ interface PerformancePanelProps {
   onUpdatePollingRate: (hz: PollingRate) => void;
   onSelectScreenTemplate: (tpl: ScreenTemplateId) => void;
   onFlashScreen: () => void;
+  onSavePermanentScreen: () => void;
   onRestoreNativeScreen: () => void;
+  screenHold: boolean;
   liveStreaming: boolean;
   onToggleLiveStream: () => void;
   onSaveProfile: () => void;
@@ -67,7 +69,9 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
   onUpdatePollingRate,
   onSelectScreenTemplate,
   onFlashScreen,
+  onSavePermanentScreen,
   onRestoreNativeScreen,
+  screenHold,
   liveStreaming,
   onToggleLiveStream,
   onSaveProfile,
@@ -322,13 +326,14 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
           })}
         </div>
 
-        {/* Primary vermilion CTA + Stream / Restore */}
-        <div className="mt-4 flex gap-2">
+        {/* Primary vermilion CTA + Stream / Save Permanent / Restore */}
+        <div className="mt-4 flex flex-wrap gap-2">
           <button
             type="button"
             disabled={flashProgress !== null}
             onClick={onFlashScreen}
-            className="relative flex flex-1 items-center justify-center gap-2 overflow-hidden rounded-lg bg-[var(--accent)] px-4 py-3 text-[13.5px] font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-90 transition-colors"
+            title="Sends this exact 160×80 frame to the O3C and automatically keeps it alive (prevents the ~1s hardware timeout)"
+            className="relative flex flex-1 min-w-[140px] items-center justify-center gap-2 overflow-hidden rounded-lg bg-[var(--accent)] px-4 py-2.5 text-[13px] font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-90 transition-colors"
           >
             {flashProgress !== null && (
               <span
@@ -336,8 +341,17 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
                 style={{ width: `${flashProgress}%` }}
               />
             )}
-            <span className="relative">
-              {flashProgress !== null ? `Flashing IPS 160×80… ${flashProgress}%` : 'Flash Screen'}
+            <span className="relative flex items-center gap-1.5">
+              {flashProgress !== null ? (
+                <>Flashing… {flashProgress}%</>
+              ) : screenHold ? (
+                <>
+                  <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
+                  Holding on O3C
+                </>
+              ) : (
+                'Flash Screen'
+              )}
             </span>
           </button>
 
@@ -345,7 +359,7 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
             type="button"
             onClick={onToggleLiveStream}
             disabled={!connected}
-            title="Stream live animated frames to the physical O3C screen"
+            title="Stream live animated frames (~11 FPS) to the physical O3C screen"
             className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 font-mono text-[11px] font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
               liveStreaming
                 ? 'border-emerald-500 bg-emerald-500/15 text-emerald-500'
@@ -354,6 +368,17 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
           >
             <Radio className={`h-3.5 w-3.5 ${liveStreaming ? 'animate-pulse' : ''}`} />
             <span>{liveStreaming ? 'Live' : 'Stream'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onSavePermanentScreen}
+            disabled={!connected}
+            title="Save native layout (Gamer Tag, accent color, Bongo Cat / Pressure Bars / Clock) permanently into O3C flash (stays even unplugged)"
+            className="flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] px-3 py-2 font-mono text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          >
+            <Save className="h-3.5 w-3.5" />
+            <span>Save Flash</span>
           </button>
 
           <button
