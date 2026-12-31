@@ -345,6 +345,17 @@ function hexToRgb(hex: string): { r: number; g: number; b: number } {
   };
 }
 
+/**
+ * Packs SayoDevice API v2 LED mode byte (offset 0x10 of CMD 0x11):
+ *   bits 7..6: speed (3=1x slow, 2=2x, 1=4x, 0=8x fast)
+ *   bits 5..4: colorMode (0=static, 1=loop palette table, 2=random table, 3=random)
+ *   bits 3..0: mode (0x00=static, 0x02=breathing, 0x04=wave, 0x0E=fade out)
+ */
+function packSayoLedMode(speed: number, colorMode: number, mode: number): number {
+  const speedBits = speed >= 8 ? 0 : speed >= 6 ? 1 : speed >= 4 ? 2 : 3;
+  return ((speedBits & 0x3) << 6) | ((colorMode & 0x3) << 4) | (mode & 0x0f);
+}
+
 interface PendingWaiter {
   echo: number;
   resolve: (cmds: ParsedV2SubPacket[]) => void;
@@ -362,6 +373,7 @@ export class SayoClient {
   private pending: PendingWaiter | null = null;
   private echoSeq = 0x12;
   private analogCache: Partial<Record<number, AnalogKeyRecord>> = {};
+  private lightCache: Partial<Record<number, Uint8Array>> = {};
   private closed = false;
   private inputHandler: (ev: Event) => void;
 
@@ -651,25 +663,136 @@ export class SayoClient {
     });
   }
 
+  /**
+   * Live-applies RGB settings to K1..K3 via CMD 0x11 (preserving header bytes 0x00..0x0F).
+   * Optionally commits changes permanently to O3C flash (CMD 0x0D).
+   */
+  async applyRgb(rgb: RgbConfig, commitToFlash = false): Promise<void> {
+    return this.enqueue(async () => {
+      await this.writeRgbInternal(rgb);
+      if (commitToFlash) {
+        const savePayload = new Uint8Array([0x96, 0x72]);
+        const saveRes = await this.transactRaw(
+          [{ cmdId: CMD.SAVE_ALL, index: 0, data: savePayload }],
+          600
+        );
+        const saveAck = saveRes.find((r) => r.cmdId === CMD.SAVE_ALL);
+        this.onLog(
+          makePacketLog(
+            saveAck && saveAck.status === 0 ? 'RX' : 'INFO',
+            savePayload,
+            saveAck && saveAck.status === 0
+              ? 'RGB saved to O3C flash (cmd 0x0D ACK)'
+              : 'RGB flash save (0x0D) sent'
+          )
+        );
+      }
+    });
+  }
+
   private async writeRgbInternal(rgb: RgbConfig): Promise<void> {
-    const { r, g, b } = hexToRgb(rgb.color);
-    const brightness = rgb.mode === 'off' ? 0 : Math.max(0, Math.min(100, Math.round(rgb.brightness)));
-    for (let i = 0; i < 3; i++) {
+    const base = hexToRgb(rgb.color);
+    const scale = rgb.mode === 'off' ? 0 : Math.max(0, Math.min(100, rgb.brightness)) / 100;
+    const r = Math.round(base.r * scale);
+    const g = Math.round(base.g * scale);
+    const b = Math.round(base.b * scale);
+
+    // Ensure cached 56-byte CMD 0x11 templates exist so bytes 0x00..0x0F (incl. 0x0C fillet_angle!) stay untouched
+    const missing = ([0, 1, 2] as const).filter((idx) => !this.lightCache[idx]);
+    if (missing.length > 0) {
       try {
-        const rd = await this.transactRaw([{ cmdId: CMD.LIGHT, index: i }], 200);
-        const lp = rd.find((x) => x.cmdId === CMD.LIGHT && x.index === i);
-        if (!lp || lp.status !== 0 || lp.data.length < 24) continue;
-        const out = lp.data.slice();
-        out[0x0c] = brightness;
-        out[0x14] = r;
-        out[0x15] = g;
-        out[0x16] = b;
-        await this.transactRaw([{ cmdId: CMD.LIGHT, index: i, data: out }], 200);
+        const rd = await this.transactRaw(
+          missing.map((idx) => ({ cmdId: CMD.LIGHT, index: idx })),
+          280
+        );
+        for (const idx of missing) {
+          const lp = rd.find((x) => x.cmdId === CMD.LIGHT && x.index === idx);
+          if (lp && lp.status === 0 && lp.data.length >= 24) {
+            this.lightCache[idx] = lp.data.slice();
+          }
+        }
       } catch {
-        // Non-fatal; keep analog save proceeding
+        // Continue with cached/skipped entries
       }
     }
-    this.onLog(makePacketLog('TX', new Uint8Array([brightness, r, g, b]), `Updated RGB ${rgb.color} @ ${brightness}%`));
+
+    let modeByte = packSayoLedMode(3, 0, 0x00); // static
+    let eventByte = 0x00;
+    let lightTime = 0x64;
+    let darkTime = 0x64;
+    let tableNum = 0;
+    let outR = r;
+    let outG = g;
+    let outB = b;
+
+    switch (rgb.mode) {
+      case 'static':
+        modeByte = packSayoLedMode(3, 0, 0x00);
+        eventByte = 0x00;
+        break;
+      case 'reactive':
+        modeByte = packSayoLedMode(rgb.speed, 0, 0x0e); // FADE_OUT on keypress
+        eventByte = 0x01;
+        break;
+      case 'breathing':
+        modeByte = packSayoLedMode(rgb.speed, 0, 0x02); // BREATHING
+        eventByte = 0x00;
+        break;
+      case 'rainbow':
+        modeByte = packSayoLedMode(rgb.speed, 1, 0x04); // WAVE looping built-in rainbow palette #1
+        eventByte = 0x00;
+        tableNum = 1;
+        outR = Math.round(255 * scale);
+        outG = Math.round(255 * scale);
+        outB = Math.round(255 * scale);
+        break;
+      case 'off':
+        modeByte = packSayoLedMode(3, 0, 0x00);
+        eventByte = 0x00;
+        lightTime = 0x00;
+        darkTime = 0x00;
+        outR = 0;
+        outG = 0;
+        outB = 0;
+        break;
+    }
+
+    const writeCmds: V2Command[] = [];
+    for (let i = 0; i < 3; i++) {
+      const cached = this.lightCache[i];
+      if (!cached || cached.length < 24) continue;
+      const out = cached.slice();
+      // Preserve 0x00..0x0F (including 0x0C fillet_angle!) verbatim
+      out[0x10] = modeByte;
+      out[0x11] = eventByte;
+      out[0x12] = lightTime;
+      out[0x13] = darkTime;
+      out[0x14] = outR;
+      out[0x15] = outG;
+      out[0x16] = outB;
+      out[0x17] = tableNum;
+      this.lightCache[i] = out;
+      writeCmds.push({ cmdId: CMD.LIGHT, index: i, data: out });
+    }
+
+    if (writeCmds.length === 0) {
+      this.onLog(makePacketLog('INFO', null, 'RGB skipped: could not read CMD 0x11 from O3C'));
+      return;
+    }
+
+    try {
+      await this.transactRaw(writeCmds, 300);
+      this.onLog(
+        makePacketLog(
+          'TX',
+          new Uint8Array([modeByte, eventByte, lightTime, darkTime, outR, outG, outB, tableNum]),
+          `RGB ${rgb.mode.toUpperCase()} (${outR},${outG},${outB}) @ ${rgb.brightness}% → K1..K3`
+        )
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Write failed';
+      this.onLog(makePacketLog('INFO', null, `RGB write error: ${msg}`));
+    }
   }
 
   /**

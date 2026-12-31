@@ -1,10 +1,14 @@
 import React from 'react';
+import { Save, Zap } from 'lucide-react';
 import type { Profile, RgbConfig, RgbMode } from '../types';
 import { ACCENT_SWATCHES } from '../data/presets';
 
 interface RgbPanelProps {
   profile: Profile;
   onUpdateRgb: (patch: Partial<RgbConfig>) => void;
+  onSaveRgb: () => void;
+  connected: boolean;
+  saving: boolean;
 }
 
 const MODES: Array<{ id: RgbMode; label: string }> = [
@@ -15,16 +19,35 @@ const MODES: Array<{ id: RgbMode; label: string }> = [
   { id: 'off', label: 'Off' },
 ];
 
-export const RgbPanel: React.FC<RgbPanelProps> = ({ profile, onUpdateRgb }) => {
+export const RgbPanel: React.FC<RgbPanelProps> = ({
+  profile,
+  onUpdateRgb,
+  onSaveRgb,
+  connected,
+  saving,
+}) => {
   const { rgb } = profile;
 
   return (
     <div className="studio-card rounded-2xl p-6 space-y-6">
-      <div>
-        <h2 className="text-[19px] font-semibold tracking-tight">RGB Lighting</h2>
-        <p className="mt-0.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
-          UNDER-KEYCAP BACKLIGHT K1 · K2 · K3
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <div className="flex items-center gap-2">
+            <h2 className="text-[19px] font-semibold tracking-tight">RGB Lighting</h2>
+            <span
+              className={`rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold ${
+                connected
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-500'
+                  : 'border-[var(--border)] bg-[var(--bg-chip)] text-[var(--text-muted)]'
+              }`}
+            >
+              {connected ? 'LIVE HW' : 'DEMO SIM'}
+            </span>
+          </div>
+          <p className="mt-0.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+            UNDER-KEYCAP BACKLIGHT K1 · K2 · K3 (CMD 0x11)
+          </p>
+        </div>
       </div>
 
       {/* Mode chips */}
@@ -120,9 +143,23 @@ export const RgbPanel: React.FC<RgbPanelProps> = ({ profile, onUpdateRgb }) => {
         </div>
       </div>
 
-      <p className="rounded-lg border border-[var(--border)] bg-[var(--bg-card-subtle)] p-3 text-[11.5px] text-[var(--text-muted)]">
-        Lighting updates live around the 3 physical keys of the black SayoDevice O3C on the main stage. In <strong className="text-[var(--text-primary)]">Reactive</strong> mode, press Z, X, or C to see the instant pulse.
-      </p>
+      {/* Save RGB to Flash */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-5">
+        <p className="text-[11.5px] text-[var(--text-muted)] max-w-[260px]">
+          {connected
+            ? 'Changes preview live on your O3C LEDs. Click Save to persist in flash.'
+            : 'Connect via USB-C to control the real SayoDevice O3C LEDs live.'}
+        </p>
+        <button
+          type="button"
+          disabled={saving}
+          onClick={onSaveRgb}
+          className="flex items-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2.5 font-mono text-[12px] font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 transition-colors"
+        >
+          {saving ? <Zap className="h-3.5 w-3.5 animate-pulse" /> : <Save className="h-3.5 w-3.5" />}
+          <span>{saving ? 'Saving…' : 'Save RGB to O3C'}</span>
+        </button>
+      </div>
     </div>
   );
 };

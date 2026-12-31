@@ -173,6 +173,31 @@ export function App() {
     };
   }, [client, liveStreaming]);
 
+  // Real live RGB push when editing RGB settings while connected (debounced 140ms)
+  const rgbInitializedRef = useRef(false);
+  useEffect(() => {
+    if (!client) {
+      rgbInitializedRef.current = false;
+      return;
+    }
+    if (!rgbInitializedRef.current) {
+      rgbInitializedRef.current = true;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (!busyIoRef.current) {
+        client.applyRgb(activeProfile.rgb, false).catch(() => {});
+      }
+    }, 140);
+    return () => window.clearTimeout(timer);
+  }, [
+    client,
+    activeProfile.rgb.mode,
+    activeProfile.rgb.color,
+    activeProfile.rgb.brightness,
+    activeProfile.rgb.speed,
+  ]);
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => {
@@ -374,6 +399,33 @@ export function App() {
     }
   };
 
+  const handleSaveRgb = async () => {
+    setSaving(true);
+    busyIoRef.current = true;
+    try {
+      if (client) {
+        await client.applyRgb(activeProfile.rgb, true);
+        showToast('RGB saved to O3C flash!');
+      } else {
+        appendLog(
+          makePacketLog(
+            'TX',
+            null,
+            `RGB ${activeProfile.rgb.mode.toUpperCase()} ${activeProfile.rgb.color} @ ${activeProfile.rgb.brightness}% (Demo)`
+          )
+        );
+        showToast('RGB updated (Demo — connect USB to save to O3C)');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'RGB save failed';
+      appendLog(makePacketLog('INFO', null, `RGB save error: ${msg}`));
+      showToast(`RGB save error: ${msg}`);
+    } finally {
+      busyIoRef.current = false;
+      setSaving(false);
+    }
+  };
+
   const handleFlashScreen = async () => {
     if (!screenCanvasRef.current) return;
     setFlashProgress(5);
@@ -560,7 +612,13 @@ export function App() {
             )}
 
             {activeTab === 'rgb' && (
-              <RgbPanel profile={activeProfile} onUpdateRgb={handleUpdateRgb} />
+              <RgbPanel
+                profile={activeProfile}
+                onUpdateRgb={handleUpdateRgb}
+                onSaveRgb={handleSaveRgb}
+                connected={Boolean(client)}
+                saving={saving}
+              />
             )}
           </div>
         </div>
