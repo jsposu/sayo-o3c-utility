@@ -307,3 +307,71 @@ export async function extractGifFramesIfAnimated(
     }
   }
 }
+
+/**
+ * Loads a custom image data URL directly into a dedicated 160x80 offscreen canvas
+ * with fit, rotation, and brightness applied (never depends on the live UI preview canvas,
+ * so saving from the Screensaver tab can never accidentally flash a black screen!).
+ */
+export async function renderCustomImageDataUrlToCanvas(
+  dataUrl: string,
+  fit: 'cover' | 'contain',
+  rotation: 0 | 180,
+  brightness: number
+): Promise<HTMLCanvasElement> {
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Failed to decode uploaded image'));
+    el.src = dataUrl;
+  });
+
+  const off = document.createElement('canvas');
+  off.width = SS_W;
+  off.height = SS_H;
+  const ctx = off.getContext('2d');
+  if (!ctx) throw new Error('Could not create 160x80 offscreen canvas');
+
+  ctx.save();
+  if (rotation === 180) {
+    ctx.translate(SS_W, SS_H);
+    ctx.rotate(Math.PI);
+  }
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, SS_W, SS_H);
+
+  const ir = img.naturalWidth / Math.max(1, img.naturalHeight);
+  const sr = SS_W / SS_H;
+  let dw = SS_W;
+  let dh = SS_H;
+  let dx = 0;
+  let dy = 0;
+  if (fit === 'cover') {
+    if (ir > sr) {
+      dw = SS_H * ir;
+      dx = (SS_W - dw) / 2;
+    } else {
+      dh = SS_W / ir;
+      dy = (SS_H - dh) / 2;
+    }
+  } else {
+    if (ir > sr) {
+      dh = SS_W / ir;
+      dy = (SS_H - dh) / 2;
+    } else {
+      dw = SS_H * ir;
+      dx = (SS_W - dw) / 2;
+    }
+  }
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(img, dx, dy, dw, dh);
+
+  const bright = Math.max(0.1, Math.min(1, brightness / 100));
+  if (bright < 0.99) {
+    ctx.fillStyle = `rgba(0,0,0,${(1 - bright).toFixed(2)})`;
+    ctx.fillRect(0, 0, SS_W, SS_H);
+  }
+  ctx.restore();
+  return off;
+}

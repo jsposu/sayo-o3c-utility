@@ -1,6 +1,7 @@
 import type { KeyConfig, KeyId, KnobConfig, PacketLogEntry, PollingRate, Profile, RgbConfig, ScreenConfig } from '../types';
 import {
   extractGifFramesIfAnimated,
+  renderCustomImageDataUrlToCanvas,
   renderScreensaverFrame,
   SS_H,
   SS_W,
@@ -1677,8 +1678,10 @@ export class SayoClient {
       writeOff += a.length;
     }
 
-    // 3. Stream chunks sequentially (leaves 4-byte null terminator in every HID report)
-    const chunkSize = this.isHighSpeed ? 1008 : 48;
+    // 3. Stream chunks using exact divisors of 4096B SPI flash sector & 256B page
+    //    High-Speed (1024B): 512B chunks (4096 / 512 = 8)
+    //    Full-Speed (64B):   32B chunks  (4096 / 32  = 128)
+    const chunkSize = this.isHighSpeed ? 512 : 32;
     const totalChunks = Math.ceil(alignedLen / chunkSize);
 
     this.onLog(
@@ -1742,7 +1745,7 @@ export class SayoClient {
    */
   async savePermanentScreen(
     screen: ScreenConfig,
-    canvas?: HTMLCanvasElement | null,
+    _canvas?: HTMLCanvasElement | null,
     onProgress?: (pct: number) => void
   ): Promise<void> {
     return this.enqueue(async () => {
@@ -1780,25 +1783,31 @@ export class SayoClient {
         mainLayers[6] = buildCounterLayer(1, 56, 62, accent565, sz);
         mainLayers[7] = buildCounterLayer(2, 112, 62, accent565, sz);
       } else if (screen.template === 'custom_image') {
-        // custom_image: decode animated GIF if applicable, else encode current canvas
+        // custom_image: decode animated GIF or render data URL directly to a dedicated 160x80 canvas
+        if (!screen.customImageDataUrl) {
+          throw new Error('Upload a PNG, JPG, or GIF image first');
+        }
         let mainAsset: Uint8Array | null = null;
-        if (screen.customImageDataUrl) {
-          const decoded = await extractGifFramesIfAnimated(
-            screen.customImageDataUrl,
-            order,
-            screen.customImageFit,
-            16
+        const decoded = await extractGifFramesIfAnimated(
+          screen.customImageDataUrl,
+          order,
+          screen.customImageFit,
+          16
+        );
+        if (decoded && decoded.frames.length > 1) {
+          mainAsset = encodeSayoCompressedAsset(decoded.frames, decoded.delayMs);
+          this.onLog(
+            makePacketLog('INFO', null, `Encoded animated GIF: ${decoded.frames.length} frames (${mainAsset.length}B)`)
           );
-          if (decoded && decoded.frames.length > 1) {
-            mainAsset = encodeSayoCompressedAsset(decoded.frames, decoded.delayMs);
-            this.onLog(
-              makePacketLog('INFO', null, `Encoded animated GIF: ${decoded.frames.length} frames (${mainAsset.length}B)`)
-            );
-          }
         }
         if (!mainAsset) {
-          if (!canvas) throw new Error('Screen canvas not ready');
-          mainAsset = encodeSayoCompressedAsset([encodeCanvasToDisplay565(canvas, order)]);
+          const off = await renderCustomImageDataUrlToCanvas(
+            screen.customImageDataUrl,
+            screen.customImageFit,
+            screen.rotation,
+            screen.brightness
+          );
+          mainAsset = encodeSayoCompressedAsset([encodeCanvasToDisplay565(off, order)]);
         }
         assets.push(mainAsset);
         mainLayers[0] = buildPictureLayer(0, 0, 0, sz);

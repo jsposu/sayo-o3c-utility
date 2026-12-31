@@ -56,12 +56,37 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        onUpdateScreen({
-          template: 'custom_image',
-          customImageDataUrl: reader.result,
-        });
+      if (typeof reader.result !== 'string') return;
+      const dataUrl = reader.result;
+      // Preserve raw GIF data URLs so animated frames stay intact for ImageDecoder
+      if (file.type === 'image/gif' || dataUrl.startsWith('data:image/gif')) {
+        onUpdateScreen({ template: 'custom_image', customImageDataUrl: dataUrl });
+        return;
       }
+      // Downscale static PNG/JPG/WebP cleanly so it fits inside localStorage & reloads reliably
+      const img = new Image();
+      img.onload = () => {
+        const maxW = 320;
+        const maxH = 160;
+        const scale = Math.min(1, maxW / Math.max(1, img.naturalWidth), maxH / Math.max(1, img.naturalHeight));
+        const dw = Math.max(1, Math.round(img.naturalWidth * scale));
+        const dh = Math.max(1, Math.round(img.naturalHeight * scale));
+        const off = document.createElement('canvas');
+        off.width = dw;
+        off.height = dh;
+        const ctx = off.getContext('2d');
+        if (!ctx) {
+          onUpdateScreen({ template: 'custom_image', customImageDataUrl: dataUrl });
+          return;
+        }
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(img, 0, 0, dw, dh);
+        onUpdateScreen({ template: 'custom_image', customImageDataUrl: off.toDataURL('image/png') });
+      };
+      img.onerror = () => {
+        onUpdateScreen({ template: 'custom_image', customImageDataUrl: dataUrl });
+      };
+      img.src = dataUrl;
     };
     reader.readAsDataURL(file);
   };
