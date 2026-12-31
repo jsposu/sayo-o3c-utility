@@ -1,14 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DEFAULT_PROFILES } from './data/presets';
 import {
-  attachInputReportListener,
   connectSayoDevice,
-  disconnectSayoDevice,
-  flashScreenToDevice,
   makePacketLog,
-  probeSayoDevice,
-  syncProfileToDevice,
-  type WebHidDeviceLike,
+  SayoClient,
+  simulateFlashScreen,
+  simulateSaveProfile,
 } from './hid/sayoProtocol';
 import { useRapidTriggerSim } from './hooks/useRapidTriggerSim';
 import type {
@@ -63,32 +60,31 @@ export function App() {
     () => localStorage.getItem(STORAGE_PHOTO)
   );
 
-  // WebHID connection & feedback state
-  const [device, setDevice] = useState<WebHidDeviceLike | null>(null);
+  // Real WebHID SayoClient state
+  const [client, setClient] = useState<SayoClient | null>(null);
+  const [deviceName, setDeviceName] = useState<string | null>(null);
+  const [firmwareHex, setFirmwareHex] = useState<string | null>(null);
   const [udevHintVisible, setUdevHintVisible] = useState(false);
   const [packetLog, setPacketLog] = useState<PacketLogEntry[]>([]);
   const [flashProgress, setFlashProgress] = useState<number | null>(null);
+  const [liveStreaming, setLiveStreaming] = useState(false);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
+  // Live hardware Hall-effect depth ref + optional visual tare baseline
+  const liveHardwareDepthRef = useRef<Record<KeyId, number> | null>(null);
+  const [tareEnabled, setTareEnabled] = useState(false);
+  const [tareOffsets, setTareOffsets] = useState<Record<KeyId, number> | null>(null);
+  const [hasRestOffset, setHasRestOffset] = useState(false);
+
   const screenCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const detachListenerRef = useRef<(() => void) | null>(null);
+  const busyIoRef = useRef(false);
 
   const activeProfile =
     profiles.find((p) => p.id === activeProfileId) || profiles[0];
 
   const { snapshot, pressKey, releaseKey, setManualDepth, resetCounters } =
-    useRapidTriggerSim(activeProfile);
-
-  // Cleanup WebHID inputreport listener on unmount
-  useEffect(() => {
-    return () => {
-      if (detachListenerRef.current) {
-        detachListenerRef.current();
-        detachListenerRef.current = null;
-      }
-    };
-  }, []);
+    useRapidTriggerSim(activeProfile, liveHardwareDepthRef, tareEnabled ? tareOffsets : null);
 
   // Sync theme attribute to <html>
   useEffect(() => {
@@ -109,11 +105,79 @@ export function App() {
     localStorage.setItem(STORAGE_ACTIVE, activeProfileId);
   }, [activeProfileId]);
 
+  // Cleanup WebHID client on unmount
+  useEffect(() => {
+    return () => {
+      if (client) {
+        client.close().catch(() => {});
+      }
+    };
+  }, [client]);
+
+  // Real 0x15 live Hall-effect travel polling loop (~30 Hz when connected & idle)
+  useEffect(() => {
+    if (!client) {
+      liveHardwareDepthRef.current = null;
+      return;
+    }
+
+    let cancelled = false;
+    let timer = 0;
+
+    const poll = async () => {
+      if (cancelled) return;
+      if (!busyIoRef.current) {
+        const d = await client.pollAnalogTravel();
+        if (d && !cancelled) {
+          liveHardwareDepthRef.current = d;
+        }
+      }
+      if (!cancelled) {
+        timer = window.setTimeout(poll, liveStreaming ? 85 : 32);
+      }
+    };
+
+    poll();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [client, liveStreaming]);
+
+  // Real live screen streaming loop (~10-12 FPS over 0x3E + 0x25 BGR565)
+  useEffect(() => {
+    if (!client || !liveStreaming) return;
+
+    let cancelled = false;
+    let timer = 0;
+
+    const stream = async () => {
+      if (cancelled) return;
+      if (!busyIoRef.current && screenCanvasRef.current) {
+        try {
+          await client.flashScreenFrame(screenCanvasRef.current, undefined, true);
+        } catch {
+          setLiveStreaming(false);
+          return;
+        }
+      }
+      if (!cancelled) {
+        timer = window.setTimeout(stream, 85);
+      }
+    };
+
+    stream();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [client, liveStreaming]);
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
-    }, 3000);
+    }, 3200);
   }, []);
 
   const appendLog = useCallback((entry: PacketLogEntry) => {
@@ -151,6 +215,27 @@ export function App() {
     [updateActiveProfile]
   );
 
+  const handleApplyKeyToAll = useCallback(
+    (source: KeyId) => {
+      const src = activeProfile.keys[source];
+      const shared: Partial<KeyConfig> = {
+        actuationMm: src.actuationMm,
+        rtEnabled: src.rtEnabled,
+        continuousRt: src.continuousRt,
+        rtPressMm: src.rtPressMm,
+        rtReleaseMm: src.rtReleaseMm,
+        deadzoneTopMm: src.deadzoneTopMm,
+        deadzoneBottomMm: src.deadzoneBottomMm,
+      };
+      handleUpdateKeyConfig('ALL', shared);
+      setSelectedKey('ALL');
+      showToast(
+        `Applied ${source} (${src.actuationMm.toFixed(2)}mm · RT ${src.rtEnabled ? `${src.rtPressMm.toFixed(2)}/${src.rtReleaseMm.toFixed(2)}` : 'OFF'}) to all keys — click Save to O3C`
+      );
+    },
+    [activeProfile.keys, handleUpdateKeyConfig, showToast]
+  );
+
   const handleUpdatePollingRate = useCallback(
     (pollingRate: PollingRate) => {
       updateActiveProfile((p) => ({ ...p, pollingRate }));
@@ -183,15 +268,52 @@ export function App() {
     try {
       const dev = await connectSayoDevice();
       setUdevHintVisible(false);
-      setDevice(dev);
 
-      if (detachListenerRef.current) detachListenerRef.current();
-      detachListenerRef.current = attachInputReportListener(dev, appendLog);
+      const newClient = new SayoClient(dev, appendLog);
+      const hs = await newClient.handshake();
 
-      appendLog(makePacketLog('INFO', null, `Connected: ${dev.productName || 'SayoDevice O3C'}`));
-      showToast(`Connected: ${dev.productName || 'SayoDevice O3C'}`);
+      setClient(newClient);
+      setDeviceName(hs.info.name);
+      setFirmwareHex(hs.info.firmwareHex);
 
-      await probeSayoDevice(dev, appendLog);
+      // Sync REAL hardware settings & bindings into active profile!
+      const restMap: Record<KeyId, number> = { K1: 0, K2: 0, K3: 0 };
+      let offsetFound = false;
+
+      updateActiveProfile((p) => {
+        const nextKeys = { ...p.keys };
+        (['K1', 'K2', 'K3'] as KeyId[]).forEach((id) => {
+          const rec = hs.analogKeys[id];
+          const bnd = hs.bindings[id];
+          if (rec) {
+            const restMm = rec.rawUm / 1000;
+            restMap[id] = restMm;
+            if (restMm > 0.25) offsetFound = true;
+            nextKeys[id] = {
+              ...nextKeys[id],
+              actuationMm: Math.max(0.1, Math.min(4.0, rec.triggerLevelUm / 1000)),
+              rtEnabled: rec.rtMode > 0,
+              continuousRt: rec.rtMode >= 2,
+              rtPressMm: Math.max(0.05, Math.min(2.0, rec.rapidTriggerLevelUm / 1000)),
+              rtReleaseMm: Math.max(0.05, Math.min(2.0, rec.rapidReleaseLevelUm / 1000)),
+            };
+          }
+          if (bnd) {
+            nextKeys[id] = { ...nextKeys[id], binding: bnd.binding, label: bnd.label };
+          }
+        });
+        return { ...p, keys: nextKeys };
+      });
+
+      setTareOffsets(restMap);
+      setHasRestOffset(offsetFound);
+      liveHardwareDepthRef.current = restMap;
+
+      showToast(
+        offsetFound
+          ? `Connected: ${hs.info.name} (FW ${hs.info.firmwareHex}) — rest offset detected, toggle Tare if needed`
+          : `Connected: ${hs.info.name} (FW ${hs.info.firmwareHex})`
+      );
     } catch (err) {
       const raw = err instanceof Error ? err.message : 'Failed to connect via WebHID';
       const isUdev = raw.startsWith('UDEV_PERMISSION:') || /failed to open/i.test(raw);
@@ -205,26 +327,49 @@ export function App() {
   };
 
   const handleDisconnect = async () => {
-    if (detachListenerRef.current) {
-      detachListenerRef.current();
-      detachListenerRef.current = null;
+    setLiveStreaming(false);
+    if (client) {
+      await client.close().catch(() => {});
+      setClient(null);
     }
-    await disconnectSayoDevice(device);
-    setDevice(null);
+    setDeviceName(null);
+    setFirmwareHex(null);
+    setHasRestOffset(false);
+    setTareEnabled(false);
+    liveHardwareDepthRef.current = null;
     appendLog(makePacketLog('INFO', null, 'Device disconnected (Demo Mode active)'));
     showToast('Disconnected — Demo Mode active');
   };
 
+  const handleToggleTare = () => {
+    if (!tareEnabled && liveHardwareDepthRef.current) {
+      // Snapshot current live resting depths as visual zero
+      setTareOffsets({ ...liveHardwareDepthRef.current });
+      setTareEnabled(true);
+      showToast('Visual tare enabled (current rest = 0.00 mm)');
+    } else {
+      setTareEnabled(false);
+      showToast('Showing raw hardware Hall sensor mm');
+    }
+  };
+
   const handleSaveProfile = async () => {
     setSaving(true);
+    busyIoRef.current = true;
     try {
-      await syncProfileToDevice(device, activeProfile, appendLog);
-      showToast(
-        device
-          ? `Profile "${activeProfile.name}" saved to O3C`
-          : `Profile "${activeProfile.name}" synced (Demo)`
-      );
+      if (client) {
+        await client.saveProfile(activeProfile);
+        showToast(`Saved "${activeProfile.name}" to O3C flash!`);
+      } else {
+        await simulateSaveProfile(activeProfile, appendLog);
+        showToast(`Profile "${activeProfile.name}" synced (Demo)`);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Save failed';
+      appendLog(makePacketLog('INFO', null, `Save error: ${msg}`));
+      showToast(`Save error: ${msg}`);
     } finally {
+      busyIoRef.current = false;
       setSaving(false);
     }
   };
@@ -232,21 +377,46 @@ export function App() {
   const handleFlashScreen = async () => {
     if (!screenCanvasRef.current) return;
     setFlashProgress(5);
+    busyIoRef.current = true;
     try {
-      await flashScreenToDevice(
-        device,
-        screenCanvasRef.current,
-        (pct) => setFlashProgress(pct),
-        appendLog
-      );
-      showToast(
-        device
-          ? '160×80 display flashed to your SayoDevice O3C'
-          : '160×80 flash simulated (connect via USB to write)'
-      );
+      if (client) {
+        await client.flashScreenFrame(screenCanvasRef.current, (pct) => setFlashProgress(pct));
+        showToast('160×80 frame sent to your SayoDevice O3C!');
+      } else {
+        await simulateFlashScreen((pct) => setFlashProgress(pct), appendLog);
+        showToast('160×80 flash simulated (connect via USB to write real O3C)');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Flash failed';
+      appendLog(makePacketLog('INFO', null, `Flash error: ${msg}`));
+      showToast(`Flash error: ${msg}`);
     } finally {
-      setTimeout(() => setFlashProgress(null), 450);
+      busyIoRef.current = false;
+      setTimeout(() => setFlashProgress(null), 400);
     }
+  };
+
+  const handleRestoreNativeScreen = async () => {
+    if (!client) return;
+    setLiveStreaming(false);
+    busyIoRef.current = true;
+    try {
+      await client.exitScreenOverride();
+      showToast('Restored native SayoDevice O3C screen');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to restore screen');
+    } finally {
+      busyIoRef.current = false;
+    }
+  };
+
+  const handleToggleLiveStream = () => {
+    if (!client) return;
+    setLiveStreaming((prev) => {
+      const next = !prev;
+      showToast(next ? 'Live streaming 160×80 to O3C!' : 'Live stream stopped');
+      return next;
+    });
   };
 
   const handleExportJson = () => {
@@ -303,8 +473,9 @@ export function App() {
         profiles={profiles}
         activeProfileId={activeProfile.id}
         onSelectProfile={setActiveProfileId}
-        connected={Boolean(device)}
-        deviceName={device?.productName ?? null}
+        connected={Boolean(client)}
+        deviceName={deviceName}
+        firmwareHex={firmwareHex}
         pollingRate={activeProfile.pollingRate}
         onConnect={handleConnect}
         onDisconnect={handleDisconnect}
@@ -331,6 +502,10 @@ export function App() {
             onResetCustomPhoto={handleResetCustomPhoto}
             onResetCounters={resetCounters}
             screenCanvasRef={screenCanvasRef}
+            hardwareConnected={Boolean(client)}
+            tareEnabled={tareEnabled}
+            onToggleTare={handleToggleTare}
+            hasRestOffset={hasRestOffset}
           />
 
           {/* Right Contextual Column */}
@@ -342,13 +517,18 @@ export function App() {
                 selectedKey={selectedKey}
                 onSelectKey={setSelectedKey}
                 onUpdateKeyConfig={handleUpdateKeyConfig}
+                onApplyKeyToAll={handleApplyKeyToAll}
                 onUpdatePollingRate={handleUpdatePollingRate}
                 onSelectScreenTemplate={(tpl) => handleUpdateScreen({ template: tpl })}
                 onFlashScreen={handleFlashScreen}
+                onRestoreNativeScreen={handleRestoreNativeScreen}
+                liveStreaming={liveStreaming}
+                onToggleLiveStream={handleToggleLiveStream}
                 onSaveProfile={handleSaveProfile}
                 onOpenDisplayStudio={() => setActiveTab('display')}
                 flashProgress={flashProgress}
                 saving={saving}
+                connected={Boolean(client)}
               />
             )}
 
@@ -358,6 +538,10 @@ export function App() {
                 telemetry={snapshot}
                 onUpdateScreen={handleUpdateScreen}
                 onFlashScreen={handleFlashScreen}
+                onRestoreNativeScreen={handleRestoreNativeScreen}
+                liveStreaming={liveStreaming}
+                onToggleLiveStream={handleToggleLiveStream}
+                connected={Boolean(client)}
                 flashProgress={flashProgress}
                 screenCanvasRef={screenCanvasRef}
               />

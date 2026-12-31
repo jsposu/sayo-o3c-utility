@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowRight, Check, Save, Zap } from 'lucide-react';
+import { ArrowRight, Copy, Radio, RotateCcw, Save, Zap } from 'lucide-react';
 import type { KeyConfig, KeyId, PollingRate, Profile, ScreenTemplateId, TelemetrySnapshot } from '../types';
 import { ScreenCanvas } from './ScreenCanvas';
 
@@ -9,13 +9,18 @@ interface PerformancePanelProps {
   selectedKey: KeyId | 'ALL';
   onSelectKey: (k: KeyId | 'ALL') => void;
   onUpdateKeyConfig: (scope: KeyId | 'ALL', patch: Partial<KeyConfig>) => void;
+  onApplyKeyToAll: (source: KeyId) => void;
   onUpdatePollingRate: (hz: PollingRate) => void;
   onSelectScreenTemplate: (tpl: ScreenTemplateId) => void;
   onFlashScreen: () => void;
+  onRestoreNativeScreen: () => void;
+  liveStreaming: boolean;
+  onToggleLiveStream: () => void;
   onSaveProfile: () => void;
   onOpenDisplayStudio: () => void;
   flashProgress: number | null;
   saving: boolean;
+  connected: boolean;
 }
 
 const QUICK_CHIPS: Array<{ id: ScreenTemplateId; label: string }> = [
@@ -58,26 +63,42 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
   selectedKey,
   onSelectKey,
   onUpdateKeyConfig,
+  onApplyKeyToAll,
   onUpdatePollingRate,
   onSelectScreenTemplate,
   onFlashScreen,
+  onRestoreNativeScreen,
+  liveStreaming,
+  onToggleLiveStream,
   onSaveProfile,
   onOpenDisplayStudio,
   flashProgress,
   saving,
+  connected,
 }) => {
   const refKey: KeyConfig = selectedKey === 'ALL' ? profile.keys.K1 : profile.keys[selectedKey];
   const rulerPct = Math.max(0, Math.min(100, (refKey.actuationMm / 4.0) * 100));
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Top Module: Actuation & Rapid Trigger (matching Template 2!) */}
+      {/* Top Module: Actuation & Rapid Trigger */}
       <div className="studio-card rounded-2xl p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-[19px] font-semibold tracking-tight text-[var(--text-primary)]">
-              Actuation &amp; Rapid Trigger
-            </h2>
+            <div className="flex items-center gap-2">
+              <h2 className="text-[19px] font-semibold tracking-tight text-[var(--text-primary)]">
+                Actuation &amp; Rapid Trigger
+              </h2>
+              <span
+                className={`rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold ${
+                  connected
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-500'
+                    : 'border-[var(--border)] bg-[var(--bg-chip)] text-[var(--text-muted)]'
+                }`}
+              >
+                {connected ? 'LIVE HW' : 'DEMO SIM'}
+              </span>
+            </div>
             <p className="mt-0.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
               MAGNETIC HALL-EFFECT SENSORS // CALIBRATED
             </p>
@@ -173,15 +194,13 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
           </div>
         </div>
 
-        {/* Precision 0.0mm - 4.0mm ruler diagram (matching Template 2!) */}
+        {/* Precision 0.0mm - 4.0mm ruler diagram */}
         <div className="mt-6">
           <div className="relative h-5 rounded-md border border-[var(--border)] bg-[var(--bg-card-subtle)] overflow-hidden">
-            {/* Active actuation zone fill */}
             <div
               className="absolute inset-y-0 left-0 bg-[var(--accent)]/12 transition-all duration-100"
               style={{ width: `${rulerPct}%` }}
             />
-            {/* Orange actuation marker */}
             <div
               className="absolute inset-y-0 w-[3px] -translate-x-1/2 bg-[var(--accent)] transition-all duration-100"
               style={{ left: `${rulerPct}%` }}
@@ -210,8 +229,8 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
           />
         </div>
 
-        {/* Polling rate + Deadzones + Save button */}
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
+        {/* Polling rate + Apply to All + Save button */}
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--border)] pt-4">
           <div className="flex items-center gap-1.5">
             {([1000, 4000, 8000] as PollingRate[]).map((hz) => (
               <button
@@ -229,19 +248,31 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
             ))}
           </div>
 
-          <button
-            type="button"
-            disabled={saving}
-            onClick={onSaveProfile}
-            className="flex items-center gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-chip)] px-3.5 py-1.5 font-mono text-[11.5px] font-semibold text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-50 transition-colors"
-          >
-            {saving ? <Zap className="h-3.5 w-3.5 animate-pulse text-[var(--accent)]" /> : <Save className="h-3.5 w-3.5" />}
-            <span>{saving ? 'Syncing…' : 'Save to O3C'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onApplyKeyToAll(selectedKey === 'ALL' ? 'K1' : selectedKey)}
+              className="flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] px-3 py-1.5 font-mono text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors"
+              title="Copy this key's Actuation and Rapid Trigger settings to K1, K2, and K3"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              <span>{selectedKey === 'ALL' ? 'Copy K1 → All' : `Apply ${selectedKey} to All`}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={saving}
+              onClick={onSaveProfile}
+              className="flex items-center gap-2 rounded-lg border border-[var(--accent)] bg-[var(--accent-soft)] px-3.5 py-1.5 font-mono text-[11.5px] font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white disabled:opacity-50 transition-colors"
+            >
+              {saving ? <Zap className="h-3.5 w-3.5 animate-pulse" /> : <Save className="h-3.5 w-3.5" />}
+              <span>{saving ? 'Syncing…' : 'Save to O3C'}</span>
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* Bottom Module: IPS Display 160x80 Quick Studio (matching Template 2!) */}
+      {/* Bottom Module: IPS Display 160x80 Quick Studio */}
       <div className="studio-card rounded-2xl p-6">
         <div className="flex items-start justify-between gap-2">
           <div>
@@ -291,30 +322,50 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
           })}
         </div>
 
-        {/* Primary vermilion CTA */}
-        <button
-          type="button"
-          disabled={flashProgress !== null}
-          onClick={onFlashScreen}
-          className="relative mt-4 flex w-full items-center justify-center gap-2 overflow-hidden rounded-lg bg-[var(--accent)] px-4 py-3 text-[13.5px] font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-90 transition-colors"
-        >
-          {flashProgress !== null && (
-            <span
-              className="absolute inset-y-0 left-0 bg-black/20 transition-all duration-100"
-              style={{ width: `${flashProgress}%` }}
-            />
-          )}
-          <span className="relative flex items-center gap-2">
-            {flashProgress !== null ? (
-              <>Flashing IPS 160×80… {flashProgress}%</>
-            ) : (
-              <>
-                <Check className="h-4 w-4 opacity-0 w-0" />
-                Flash Screen
-              </>
+        {/* Primary vermilion CTA + Stream / Restore */}
+        <div className="mt-4 flex gap-2">
+          <button
+            type="button"
+            disabled={flashProgress !== null}
+            onClick={onFlashScreen}
+            className="relative flex flex-1 items-center justify-center gap-2 overflow-hidden rounded-lg bg-[var(--accent)] px-4 py-3 text-[13.5px] font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-90 transition-colors"
+          >
+            {flashProgress !== null && (
+              <span
+                className="absolute inset-y-0 left-0 bg-black/20 transition-all duration-100"
+                style={{ width: `${flashProgress}%` }}
+              />
             )}
-          </span>
-        </button>
+            <span className="relative">
+              {flashProgress !== null ? `Flashing IPS 160×80… ${flashProgress}%` : 'Flash Screen'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleLiveStream}
+            disabled={!connected}
+            title="Stream live animated frames to the physical O3C screen"
+            className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 font-mono text-[11px] font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+              liveStreaming
+                ? 'border-emerald-500 bg-emerald-500/15 text-emerald-500'
+                : 'border-[var(--border-strong)] bg-[var(--bg-chip)] text-[var(--text-primary)] hover:border-[var(--accent)]'
+            }`}
+          >
+            <Radio className={`h-3.5 w-3.5 ${liveStreaming ? 'animate-pulse' : ''}`} />
+            <span>{liveStreaming ? 'Live' : 'Stream'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onRestoreNativeScreen}
+            disabled={!connected}
+            title="Exit display override and restore the native O3C screen"
+            className="flex items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-2.5 py-2 text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
     </div>
   );

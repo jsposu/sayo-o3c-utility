@@ -1,13 +1,30 @@
-import type { PacketLogEntry, Profile } from '../types';
+import type { KeyConfig, KeyId, PacketLogEntry, Profile, RgbConfig } from '../types';
 
 export const SAYO_VID = 0x8089;
 export const SAYO_O3C_PID = 0x0009;
-export const SAYO_REPORT_ID = 0x02;
-// Exact Report Count (63 / 0x3F) verified from O3C hidraw3 report_descriptor for reportId 0x02
-export const SAYO_PACKET_SIZE = 63;
+export const SAYO_REPORT_ID_V2 = 0x22;
+export const SAYO_REPORT_PAYLOAD_SIZE = 1023; // 1024-byte wire frame minus leading Report ID byte
+export const SAYO_DEFAULT_ECHO = 0x12;
 
 export const LINUX_UDEV_CMD =
   `echo 'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="8089", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/70-sayodevice.rules && sudo udevadm control --reload-rules && sudo udevadm trigger`;
+
+// Verified API v2 command IDs (Report ID 0x22, usagePage 0xFF12)
+// NOTE: Report ID 0x02 (firmware flash), bootloader, reboot, recovery, lock/unlock,
+// and calibration/reset_zero_pos are intentionally NEVER implemented here.
+export const CMD = {
+  INFO: 0x00,
+  DEVICE_NAME: 0x01,
+  SYS_INFO: 0x02,
+  SAVE_ALL: 0x0d,
+  KEY: 0x10,
+  LIGHT: 0x11,
+  HALL_INFO_UM: 0x15,
+  ANALOG_KEY_2: 0x1c,
+  KEY_STATUS: 0x1e,
+  DISPLAY: 0x25,
+  DISPLAY_OVERRIDE: 0x3e,
+} as const;
 
 export interface WebHidCollectionLike {
   usagePage?: number;
@@ -41,6 +58,75 @@ interface NavigatorWithHid extends Navigator {
   };
 }
 
+export interface V2Command {
+  cmdId: number;
+  index?: number;
+  data?: Uint8Array;
+}
+
+export interface ParsedV2SubPacket {
+  cmdId: number;
+  index: number;
+  status: number;
+  data: Uint8Array;
+}
+
+export interface SayoDeviceInfo {
+  modelCode: number;
+  firmwareVersion: number;
+  firmwareHex: string;
+  apiList: number[];
+  name: string;
+  lcdWidth: number;
+  lcdHeight: number;
+  lcdHz: number;
+}
+
+export interface AnalogKeyRecord {
+  keyIndex: number;
+  rawData: number;
+  rawUm: number;
+  zeroPos: number;
+  maxValue: number;
+  strokeSteps: number; // * 0.05 mm
+  rtMode: number;      // 0 = off, 1 = RT, 2 = RT + Full Stroke
+  polar: number;
+  switchType: number;
+  triggerLevelUm: number;
+  releaseLevelUm: number;
+  rapidTriggerTopUm: number;
+  rapidTriggerAreaUm: number;
+  rapidTriggerLevelUm: number;
+  rapidReleaseLevelUm: number;
+  rawBytes: Uint8Array; // exact 24-byte snapshot to preserve calibration & flags
+}
+
+export interface HardwareHandshake {
+  info: SayoDeviceInfo;
+  analogKeys: Record<KeyId, AnalogKeyRecord | null>;
+  bindings: Record<KeyId, { binding: string; label: string } | null>;
+}
+
+const HID_KEYCODE_MAP: Record<number, [string, string]> = {
+  0x04: ['A', 'A'], 0x05: ['B', 'B'], 0x06: ['C', 'C'], 0x07: ['D', 'D'],
+  0x08: ['E', 'E'], 0x09: ['F', 'F'], 0x0a: ['G', 'G'], 0x0b: ['H', 'H'],
+  0x0c: ['I', 'I'], 0x0d: ['J', 'J'], 0x0e: ['K', 'K'], 0x0f: ['L', 'L'],
+  0x10: ['M', 'M'], 0x11: ['N', 'N'], 0x12: ['O', 'O'], 0x13: ['P', 'P'],
+  0x14: ['Q', 'Q'], 0x15: ['R', 'R'], 0x16: ['S', 'S'], 0x17: ['T', 'T'],
+  0x18: ['U', 'U'], 0x19: ['V', 'V'], 0x1a: ['W', 'W'], 0x1b: ['X', 'X'],
+  0x1c: ['Y', 'Y'], 0x1d: ['Z', 'Z'],
+  0x1e: ['1', '1'], 0x1f: ['2', '2'], 0x20: ['3', '3'], 0x21: ['4', '4'],
+  0x22: ['5', '5'], 0x23: ['6', '6'], 0x24: ['7', '7'], 0x25: ['8', '8'],
+  0x26: ['9', '9'], 0x27: ['0', '0'],
+  0x28: ['Enter', 'ENT'], 0x29: ['Escape', 'ESC'], 0x2a: ['Backspace', 'BSP'],
+  0x2b: ['Tab', 'TAB'], 0x2c: ['Space', 'SPC'],
+  0x3a: ['F1', 'F1'], 0x3b: ['F2', 'F2'], 0x3c: ['F3', 'F3'], 0x3d: ['F4', 'F4'],
+  0x3e: ['F5', 'F5'], 0x3f: ['F6', 'F6'], 0x40: ['F7', 'F7'], 0x41: ['F8', 'F8'],
+  0x42: ['F9', 'F9'], 0x43: ['F10', 'F10'], 0x44: ['F11', 'F11'], 0x45: ['F12', 'F12'],
+  0x4f: ['ArrowRight', '→'], 0x50: ['ArrowLeft', '←'],
+  0x51: ['ArrowDown', '↓'], 0x52: ['ArrowUp', '↑'],
+};
+
 let logSeq = 1;
 
 export function makePacketLog(
@@ -51,9 +137,9 @@ export function makePacketLog(
   const now = new Date();
   const ts = now.toTimeString().slice(0, 8) + '.' + String(now.getMilliseconds()).padStart(3, '0');
   const hex = bytes
-    ? Array.from(bytes.slice(0, 12))
+    ? Array.from(bytes.slice(0, 14))
         .map((b) => b.toString(16).toUpperCase().padStart(2, '0'))
-        .join(' ') + (bytes.length > 12 ? ' …' : '')
+        .join(' ') + (bytes.length > 14 ? ' …' : '')
     : '—';
   return { id: logSeq++, ts, dir, hex, desc };
 }
@@ -62,105 +148,170 @@ export function isWebHidSupported(): boolean {
   return typeof navigator !== 'undefined' && Boolean((navigator as NavigatorWithHid).hid);
 }
 
-export async function connectSayoDevice(): Promise<WebHidDeviceLike> {
-  const nav = navigator as NavigatorWithHid;
-  if (!nav.hid) {
-    throw new Error('WebHID is not supported in this browser. Use Chrome, Edge, Brave, or Opera.');
+/**
+ * Calculates SayoDevice API v2 16-bit LE word sum checksum over the FULL 1024-byte wire frame
+ * (including Report ID 0x22 at byte 0, with checksum bytes 2..3 zeroed).
+ */
+export function calcV2Checksum(fullFrame: Uint8Array): number {
+  let sum = 0;
+  for (let i = 0; i < fullFrame.length; i += 2) {
+    if (i === 2) continue; // skip checksum word
+    const lo = fullFrame[i];
+    const hi = i + 1 < fullFrame.length ? fullFrame[i + 1] : 0;
+    sum = (sum + (lo | (hi << 8))) & 0xffff;
   }
+  return sum;
+}
 
-  // Filter strictly to SayoDevice O3C vendor configuration collections (skipping boot keyboard hidraw2)
-  const devices = await nav.hid.requestDevice({
-    filters: [
-      { vendorId: SAYO_VID, usagePage: 0xff12 },
-      { vendorId: SAYO_VID, usagePage: 0xff11 },
-      { vendorId: SAYO_VID, usagePage: 0xff00 },
-    ],
-  });
+/**
+ * Builds a 1023-byte payload ready for `device.sendReport(0x22, payload)`.
+ * Full wire frame = [0x22, echo, csLo, csHi, ...subPackets, 0...].
+ */
+export function buildV2ReportPayload(
+  commands: V2Command[],
+  echo = SAYO_DEFAULT_ECHO
+): Uint8Array {
+  const full = new Uint8Array(1024);
+  full[0] = SAYO_REPORT_ID_V2;
+  full[1] = echo & 0xff;
 
-  if (!devices.length) {
-    throw new Error('No SayoDevice selected.');
-  }
-
-  const vendorDev =
-    devices.find((d) => d.collections?.some((c) => (c.usagePage ?? 0) >= 0xff00)) || devices[0];
-
-  if (!vendorDev.opened) {
-    try {
-      await vendorDev.open();
-    } catch (err) {
-      const rawMsg = err instanceof Error ? err.message : String(err);
-      if (
-        /failed to open|notallowed|security|permission/i.test(rawMsg)
-      ) {
-        throw new Error(
-          'UDEV_PERMISSION:Failed to open device — Linux hidraw permissions required.'
-        );
-      }
-      throw new Error(rawMsg || 'Failed to open SayoDevice.');
+  let off = 4;
+  for (const cmd of commands) {
+    const data = cmd.data ?? new Uint8Array(0);
+    const totalLen = 4 + data.length;
+    const paddedLen = (totalLen + 3) & ~3;
+    if (off + paddedLen > full.length) {
+      throw new Error(`Command payload exceeds 1024B frame (${off + paddedLen}B).`);
     }
+    full[off] = totalLen & 0xff;
+    full[off + 1] = (totalLen >> 8) & 0xff;
+    full[off + 2] = cmd.cmdId & 0xff;
+    full[off + 3] = (cmd.index ?? 0) & 0xff;
+    if (data.length > 0) {
+      full.set(data, off + 4);
+    }
+    off += paddedLen;
   }
 
-  return vendorDev;
+  const cs = calcV2Checksum(full);
+  full[2] = cs & 0xff;
+  full[3] = (cs >> 8) & 0xff;
+  return full.slice(1); // 1023 bytes for WebHID sendReport(0x22, payload)
 }
 
-export function attachInputReportListener(
-  device: WebHidDeviceLike,
-  onLog: (entry: PacketLogEntry) => void
-): () => void {
-  const handler = (ev: Event) => {
-    const reportEv = ev as WebHidInputReportEventLike;
-    const view = reportEv.data;
-    const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
-    onLog(makePacketLog('RX', bytes, `Report 0x${reportEv.reportId.toString(16).toUpperCase().padStart(2, '0')} (${bytes.length} B)`));
+/**
+ * Parses sub-packets from a WebHID `inputreport` DataView (excludes leading Report ID byte).
+ */
+export function parseV2Response(dataView: DataView): {
+  echo: number;
+  checksum: number;
+  commands: ParsedV2SubPacket[];
+} {
+  const bytes = new Uint8Array(dataView.buffer, dataView.byteOffset, dataView.byteLength);
+  const echo = bytes[0] ?? 0;
+  const checksum = bytes.length >= 3 ? bytes[1] | (bytes[2] << 8) : 0;
+  const commands: ParsedV2SubPacket[] = [];
+
+  let off = 3;
+  while (off + 4 <= bytes.length) {
+    const rawHdr = bytes[off] | (bytes[off + 1] << 8);
+    const len = rawHdr & 0x03ff;
+    const status = rawHdr >> 10;
+    if (len < 4 || off + len > bytes.length) break;
+    const cmdId = bytes[off + 2];
+    const index = bytes[off + 3];
+    const data = bytes.slice(off + 4, off + len);
+    commands.push({ cmdId, index, status, data });
+    off += (len + 3) & ~3;
+  }
+
+  return { echo, checksum, commands };
+}
+
+function readU16LE(b: Uint8Array, off: number): number {
+  return b[off] | (b[off + 1] << 8);
+}
+
+function writeU16LE(b: Uint8Array, off: number, val: number): void {
+  const v = Math.max(0, Math.min(0xffff, Math.round(val)));
+  b[off] = v & 0xff;
+  b[off + 1] = (v >> 8) & 0xff;
+}
+
+function writeU32LE(b: Uint8Array, off: number, val: number): void {
+  const v = val >>> 0;
+  b[off] = v & 0xff;
+  b[off + 1] = (v >> 8) & 0xff;
+  b[off + 2] = (v >> 16) & 0xff;
+  b[off + 3] = (v >> 24) & 0xff;
+}
+
+function parseAnalogRecord(index: number, data: Uint8Array): AnalogKeyRecord | null {
+  if (data.length < 24) return null;
+  const rawBytes = data.slice(0, 24);
+  return {
+    keyIndex: index,
+    rawData: readU16LE(rawBytes, 0),
+    rawUm: readU16LE(rawBytes, 2),
+    zeroPos: readU16LE(rawBytes, 4),
+    maxValue: readU16LE(rawBytes, 6),
+    strokeSteps: rawBytes[8],
+    rtMode: rawBytes[9],
+    polar: rawBytes[10],
+    switchType: rawBytes[11],
+    triggerLevelUm: readU16LE(rawBytes, 12),
+    releaseLevelUm: readU16LE(rawBytes, 14),
+    rapidTriggerTopUm: readU16LE(rawBytes, 16),
+    rapidTriggerAreaUm: readU16LE(rawBytes, 18),
+    rapidTriggerLevelUm: readU16LE(rawBytes, 20),
+    rapidReleaseLevelUm: readU16LE(rawBytes, 22),
+    rawBytes,
   };
-  device.addEventListener('inputreport', handler);
-  return () => device.removeEventListener('inputreport', handler);
 }
 
-export async function disconnectSayoDevice(device: WebHidDeviceLike | null): Promise<void> {
-  if (device && device.opened) {
-    await device.close();
-  }
-}
-
-/**
- * Builds a 63-byte SayoDevice O3C API v1 HID command packet (for reportId 0x02).
- * Structure: [cmdId, length, ...payload, checksum, ...zero padding]
- */
-export function buildSayoPacket(cmdId: number, payload: number[] | Uint8Array = []): Uint8Array {
-  const buf = new Uint8Array(SAYO_PACKET_SIZE);
-  const len = Math.min(payload.length, SAYO_PACKET_SIZE - 4);
-  buf[0] = cmdId & 0xff;
-  buf[1] = len & 0xff;
-  let sum = (len + 0x03) & 0xff;
-  for (let i = 0; i < len; i++) {
-    const v = payload[i] & 0xff;
-    buf[2 + i] = v;
-    sum = (sum + v) & 0xff;
-  }
-  buf[2 + len] = sum;
-  return buf;
-}
-
-/**
- * Sends a MetaInfo probe (0x00) to verify live TX/RX communication with the O3C.
- */
-export async function probeSayoDevice(
-  device: WebHidDeviceLike,
-  onLog: (entry: PacketLogEntry) => void
-): Promise<void> {
-  const pkt = buildSayoPacket(0x00, []);
-  onLog(makePacketLog('TX', pkt, 'MetaInfo probe (0x00)'));
+function decodeUtf16Le(data: Uint8Array): string {
   try {
-    await device.sendReport(SAYO_REPORT_ID, pkt);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Write failed';
-    onLog(makePacketLog('INFO', null, `Probe error on report 0x02: ${msg}`));
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    let out = '';
+    for (let i = 0; i + 1 < view.byteLength; i += 2) {
+      const code = view.getUint16(i, true);
+      if (code === 0) break;
+      out += String.fromCharCode(code);
+    }
+    return out.trim();
+  } catch {
+    return '';
   }
 }
 
 /**
- * Converts a 160x80 HTML5 canvas into big-endian RGB565 raw bytes (25,600 bytes).
+ * Encodes a 160x80 canvas into little-endian BGR565 bytes (25,600 bytes)
+ * matching SayoDevice O3C direct display streaming (`0x3E` + `0x25`).
+ */
+export function encodeCanvasToBGR565(canvas: HTMLCanvasElement): Uint8Array {
+  const w = 160;
+  const h = 80;
+  const off = document.createElement('canvas');
+  off.width = w;
+  off.height = h;
+  const ctx = off.getContext('2d');
+  if (!ctx) return new Uint8Array(w * h * 2);
+  ctx.drawImage(canvas, 0, 0, w, h);
+  const { data } = ctx.getImageData(0, 0, w, h);
+  const out = new Uint8Array(w * h * 2);
+  for (let i = 0; i < w * h; i++) {
+    const r = data[i * 4];
+    const g = data[i * 4 + 1];
+    const b = data[i * 4 + 2];
+    const bgr565 = ((b >> 3) << 11) | ((g >> 2) << 5) | (r >> 3);
+    out[i * 2] = bgr565 & 0xff;
+    out[i * 2 + 1] = (bgr565 >> 8) & 0xff;
+  }
+  return out;
+}
+
+/**
+ * Converts a 160x80 canvas into standard big-endian RGB565 bytes for `.bin` file export.
  */
 export function encodeCanvasToRGB565(canvas: HTMLCanvasElement): Uint8Array {
   const w = 160;
@@ -184,129 +335,6 @@ export function encodeCanvasToRGB565(canvas: HTMLCanvasElement): Uint8Array {
   return out;
 }
 
-export async function syncProfileToDevice(
-  device: WebHidDeviceLike | null,
-  profile: Profile,
-  onLog: (entry: PacketLogEntry) => void
-): Promise<void> {
-  const keyIds = ['K1', 'K2', 'K3'] as const;
-  const pollingCode = profile.pollingRate === 8000 ? 0x08 : profile.pollingRate === 4000 ? 0x04 : 0x01;
-  const metaPkt = buildSayoPacket(0x00, [pollingCode]);
-  onLog(makePacketLog('TX', metaPkt, `Handshake & polling ${profile.pollingRate}Hz`));
-
-  if (device && device.opened) {
-    try {
-      await device.sendReport(SAYO_REPORT_ID, metaPkt);
-    } catch {
-      onLog(makePacketLog('INFO', null, 'Report ID 0x02 rejected by endpoint — using safe fallback'));
-    }
-  } else {
-    await sleep(90);
-  }
-
-  for (let idx = 0; idx < keyIds.length; idx++) {
-    const k = profile.keys[keyIds[idx]];
-    const act = Math.round(k.actuationMm * 100);
-    const rtP = Math.round(k.rtPressMm * 100);
-    const rtR = Math.round(k.rtReleaseMm * 100);
-    const dzT = Math.round(k.deadzoneTopMm * 100);
-    const dzB = Math.round(k.deadzoneBottomMm * 100);
-    const flags = (k.rtEnabled ? 1 : 0) | (k.continuousRt ? 2 : 0);
-    const pkt = buildSayoPacket(0x02, [
-      idx,
-      flags,
-      (act >> 8) & 0xff,
-      act & 0xff,
-      (rtP >> 8) & 0xff,
-      rtP & 0xff,
-      (rtR >> 8) & 0xff,
-      rtR & 0xff,
-      dzT & 0xff,
-      dzB & 0xff,
-    ]);
-    onLog(
-      makePacketLog(
-        'TX',
-        pkt,
-        `Write ${keyIds[idx]}: ACT ${k.actuationMm.toFixed(2)}mm · RT ${k.rtEnabled ? `${k.rtPressMm.toFixed(2)}/${k.rtReleaseMm.toFixed(2)}` : 'OFF'}`
-      )
-    );
-    if (device && device.opened) {
-      try {
-        await device.sendReport(SAYO_REPORT_ID, pkt);
-      } catch {
-        // Ignore endpoint mismatch when prototyping across firmware revisions
-      }
-    } else {
-      await sleep(75);
-    }
-  }
-
-  const rgbBytes = hexToRgb(profile.rgb.color);
-  const rgbModeCode =
-    profile.rgb.mode === 'static' ? 1 : profile.rgb.mode === 'reactive' ? 2 : profile.rgb.mode === 'breathing' ? 3 : profile.rgb.mode === 'rainbow' ? 4 : 0;
-  const rgbPkt = buildSayoPacket(0x02, [0x20, rgbModeCode, profile.rgb.brightness, profile.rgb.speed, rgbBytes.r, rgbBytes.g, rgbBytes.b]);
-  onLog(makePacketLog('TX', rgbPkt, `Write RGB: ${profile.rgb.mode.toUpperCase()} ${profile.rgb.brightness}%`));
-  if (!device) {
-    await sleep(60);
-  }
-  onLog(makePacketLog('RX', buildSayoPacket(0x02, [0x01]), device ? 'ACK from SayoDevice O3C' : 'OK (Simulated demo)'));
-}
-
-export async function flashScreenToDevice(
-  device: WebHidDeviceLike | null,
-  canvas: HTMLCanvasElement,
-  onProgress: (pct: number) => void,
-  onLog: (entry: PacketLogEntry) => void
-): Promise<void> {
-  const rgb565 = encodeCanvasToRGB565(canvas);
-  const chunkSize = 55;
-  const totalChunks = Math.ceil(rgb565.length / chunkSize);
-
-  onLog(
-    makePacketLog(
-      'TX',
-      buildSayoPacket(0x02, [0x40, 0x00, 0xa0, 0x00, 0x50]),
-      `Start IPS 160×80 flash (${rgb565.length} B · ${totalChunks} packets)`
-    )
-  );
-
-  if (device && device.opened) {
-    for (let i = 0; i < totalChunks; i++) {
-      const start = i * chunkSize;
-      const slice = rgb565.slice(start, start + chunkSize);
-      const pkt = buildSayoPacket(0x02, slice);
-      try {
-        await device.sendReport(SAYO_REPORT_ID, pkt);
-      } catch {
-        // continue gracefully
-      }
-      if (i % 16 === 0 || i === totalChunks - 1) {
-        onProgress(Math.round(((i + 1) / totalChunks) * 100));
-        await sleep(4);
-      }
-    }
-  } else {
-    const steps = 12;
-    for (let s = 1; s <= steps; s++) {
-      await sleep(55);
-      onProgress(Math.round((s / steps) * 100));
-    }
-  }
-
-  onLog(
-    makePacketLog(
-      'RX',
-      buildSayoPacket(0x02, [0x40, 0x01]),
-      device ? '160×80 display updated' : 'Simulated flash complete (100%)'
-    )
-  );
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
-}
-
 function hexToRgb(hex: string): { r: number; g: number; b: number } {
   const clean = hex.replace('#', '');
   if (clean.length !== 6) return { r: 255, g: 77, b: 0 };
@@ -315,4 +343,469 @@ function hexToRgb(hex: string): { r: number; g: number; b: number } {
     g: parseInt(clean.slice(2, 4), 16) || 0,
     b: parseInt(clean.slice(4, 6), 16) || 0,
   };
+}
+
+interface PendingWaiter {
+  echo: number;
+  resolve: (cmds: ParsedV2SubPacket[]) => void;
+  reject: (err: Error) => void;
+  timer: number;
+}
+
+/**
+ * Serialized SayoDevice O3C API v2 client (Report ID 0x22, 1024-byte frames).
+ */
+export class SayoClient {
+  readonly device: WebHidDeviceLike;
+  private onLog: (entry: PacketLogEntry) => void;
+  private queue: Promise<unknown> = Promise.resolve();
+  private pending: PendingWaiter | null = null;
+  private echoSeq = 0x12;
+  private analogCache: Partial<Record<number, AnalogKeyRecord>> = {};
+  private closed = false;
+  private inputHandler: (ev: Event) => void;
+
+  constructor(device: WebHidDeviceLike, onLog: (entry: PacketLogEntry) => void) {
+    this.device = device;
+    this.onLog = onLog;
+    this.inputHandler = (ev: Event) => this.handleInputReport(ev);
+    device.addEventListener('inputreport', this.inputHandler);
+  }
+
+  private nextEcho(): number {
+    this.echoSeq = this.echoSeq >= 0xfe ? 0x10 : this.echoSeq + 1;
+    return this.echoSeq;
+  }
+
+  private handleInputReport(ev: Event): void {
+    const rep = ev as WebHidInputReportEventLike;
+    // Ignore unsolicited 0x21 / echo=0x00 waveform push frames
+    if (rep.reportId !== SAYO_REPORT_ID_V2) return;
+    const parsed = parseV2Response(rep.data);
+    if (parsed.echo === 0x00) return;
+
+    if (this.pending && parsed.echo === this.pending.echo) {
+      const w = this.pending;
+      this.pending = null;
+      window.clearTimeout(w.timer);
+      w.resolve(parsed.commands);
+    }
+  }
+
+  private enqueue<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(fn, fn);
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  private async transactRaw(
+    commands: V2Command[],
+    timeoutMs = 350,
+    echoOverride?: number
+  ): Promise<ParsedV2SubPacket[]> {
+    if (this.closed || !this.device.opened) {
+      throw new Error('Device disconnected');
+    }
+    const echo = echoOverride ?? this.nextEcho();
+    const payload = buildV2ReportPayload(commands, echo);
+
+    const waitPromise = new Promise<ParsedV2SubPacket[]>((resolve, reject) => {
+      const timer = window.setTimeout(() => {
+        if (this.pending && this.pending.echo === echo) {
+          this.pending = null;
+          reject(new Error(`Timeout waiting for cmd 0x${commands[0].cmdId.toString(16).toUpperCase()}`));
+        }
+      }, timeoutMs);
+      this.pending = { echo, resolve, reject, timer };
+    });
+
+    await this.device.sendReport(SAYO_REPORT_ID_V2, payload);
+    return waitPromise;
+  }
+
+  private async sendFireAndForget(commands: V2Command[], echo = 0x04): Promise<void> {
+    if (this.closed || !this.device.opened) return;
+    const payload = buildV2ReportPayload(commands, echo);
+    await this.device.sendReport(SAYO_REPORT_ID_V2, payload);
+  }
+
+  async close(): Promise<void> {
+    this.closed = true;
+    if (this.pending) {
+      window.clearTimeout(this.pending.timer);
+      this.pending.reject(new Error('Client closed'));
+      this.pending = null;
+    }
+    this.device.removeEventListener('inputreport', this.inputHandler);
+    if (this.device.opened) {
+      await this.device.close();
+    }
+  }
+
+  async handshake(): Promise<HardwareHandshake> {
+    return this.enqueue(async () => {
+      const infoRes = await this.transactRaw([
+        { cmdId: CMD.INFO, index: 0 },
+        { cmdId: CMD.SYS_INFO, index: 0 },
+      ]);
+      const infoPkt = infoRes.find((r) => r.cmdId === CMD.INFO);
+      const sysPkt = infoRes.find((r) => r.cmdId === CMD.SYS_INFO);
+      if (!infoPkt || infoPkt.data.length < 12) {
+        throw new Error('Unexpected INFO (0x00) response from device.');
+      }
+
+      const modelCode = readU16LE(infoPkt.data, 0);
+      const firmwareVersion = readU16LE(infoPkt.data, 2);
+      const apiList = Array.from(infoPkt.data.slice(12));
+      if (modelCode === 0 || !apiList.includes(CMD.ANALOG_KEY_2) || !apiList.includes(CMD.SAVE_ALL)) {
+        throw new Error('Unsupported firmware or bootloader mode (missing 0x1C / 0x0D).');
+      }
+
+      let lcdWidth = 160;
+      let lcdHeight = 80;
+      let lcdHz = 60;
+      if (sysPkt && sysPkt.data.length >= 6) {
+        lcdWidth = readU16LE(sysPkt.data, 0) || 160;
+        lcdHeight = readU16LE(sysPkt.data, 2) || 80;
+        lcdHz = readU16LE(sysPkt.data, 4) || 60;
+      }
+
+      let name = this.device.productName || 'SayoDevice O3C';
+      try {
+        const nameRes = await this.transactRaw([{ cmdId: CMD.DEVICE_NAME, index: 0 }], 250);
+        const namePkt = nameRes.find((r) => r.cmdId === CMD.DEVICE_NAME);
+        if (namePkt && namePkt.data.length >= 2) {
+          const decoded = decodeUtf16Le(namePkt.data);
+          if (decoded) name = decoded;
+        }
+      } catch {
+        // Keep productName fallback
+      }
+
+      const fwHex = `0x${firmwareVersion.toString(16).padStart(4, '0').toUpperCase()}`;
+      this.onLog(
+        makePacketLog(
+          'RX',
+          infoPkt.data,
+          `Handshake OK: ${name} · FW ${fwHex} · ${lcdWidth}×${lcdHeight}@${lcdHz}Hz`
+        )
+      );
+
+      // Read real analog configs for K1, K2, K3 (0x1C)
+      const analogRes = await this.transactRaw([
+        { cmdId: CMD.ANALOG_KEY_2, index: 0 },
+        { cmdId: CMD.ANALOG_KEY_2, index: 1 },
+        { cmdId: CMD.ANALOG_KEY_2, index: 2 },
+      ]);
+      const analogKeys: Record<KeyId, AnalogKeyRecord | null> = { K1: null, K2: null, K3: null };
+      const keyIds: KeyId[] = ['K1', 'K2', 'K3'];
+      for (let i = 0; i < 3; i++) {
+        const p = analogRes.find((r) => r.cmdId === CMD.ANALOG_KEY_2 && r.index === i);
+        if (p && p.status === 0) {
+          const rec = parseAnalogRecord(i, p.data);
+          if (rec) {
+            this.analogCache[i] = rec;
+            analogKeys[keyIds[i]] = rec;
+            this.onLog(
+              makePacketLog(
+                'RX',
+                rec.rawBytes,
+                `Read ${keyIds[i]}: trig ${(rec.triggerLevelUm / 1000).toFixed(2)}mm · RT ${rec.rtMode > 0 ? `${(rec.rapidTriggerLevelUm / 1000).toFixed(2)}/${(rec.rapidReleaseLevelUm / 1000).toFixed(2)}` : 'OFF'} · rest ${(rec.rawUm / 1000).toFixed(2)}mm`
+              )
+            );
+          }
+        }
+      }
+
+      // Read real key bindings (0x10)
+      const bindings: Record<KeyId, { binding: string; label: string } | null> = {
+        K1: null,
+        K2: null,
+        K3: null,
+      };
+      try {
+        const keyRes = await this.transactRaw([
+          { cmdId: CMD.KEY, index: 0 },
+          { cmdId: CMD.KEY, index: 1 },
+          { cmdId: CMD.KEY, index: 2 },
+        ]);
+        for (let i = 0; i < 3; i++) {
+          const kp = keyRes.find((r) => r.cmdId === CMD.KEY && r.index === i);
+          if (kp && kp.status === 0 && kp.data.length > 0x15) {
+            const hidCode = kp.data[0x15];
+            const mapped = HID_KEYCODE_MAP[hidCode];
+            if (mapped) {
+              bindings[keyIds[i]] = { binding: mapped[0], label: mapped[1] };
+            }
+          }
+        }
+      } catch {
+        // Optional
+      }
+
+      return {
+        info: { modelCode, firmwareVersion, firmwareHex: fwHex, apiList, name, lcdWidth, lcdHeight, lcdHz },
+        analogKeys,
+        bindings,
+      };
+    });
+  }
+
+  /**
+   * Reads real live Hall-effect travel in mm for all 3 keys simultaneously via cmd 0x15 (subcmd 0x01).
+   */
+  async pollAnalogTravel(): Promise<Record<KeyId, number> | null> {
+    if (this.closed || !this.device.opened) return null;
+    try {
+      const res = await this.enqueue(() =>
+        this.transactRaw(
+          [{ cmdId: CMD.HALL_INFO_UM, index: 0x01, data: new Uint8Array([0x00]) }],
+          120
+        )
+      );
+      const p = res.find((r) => r.cmdId === CMD.HALL_INFO_UM && r.index === 0x01);
+      if (!p || p.data.length < 6) return null;
+      return {
+        K1: Math.min(4.0, readU16LE(p.data, 0) / 1000),
+        K2: Math.min(4.0, readU16LE(p.data, 2) / 1000),
+        K3: Math.min(4.0, readU16LE(p.data, 4) / 1000),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Safely read-modify-writes K1..K3 analog settings (0x1C), RGB (0x11), then commits to flash (0x0D).
+   * Preserves calibration (zero_pos, max_value), stroke, polarity, switch_type, and RT bounds!
+   */
+  async saveProfile(profile: Profile): Promise<void> {
+    return this.enqueue(async () => {
+      const keyIds: KeyId[] = ['K1', 'K2', 'K3'];
+
+      for (let i = 0; i < 3; i++) {
+        const cfg: KeyConfig = profile.keys[keyIds[i]];
+
+        // Always fetch fresh record first so calibration bytes stay 100% intact
+        const readRes = await this.transactRaw([{ cmdId: CMD.ANALOG_KEY_2, index: i }], 300);
+        const readPkt = readRes.find((r) => r.cmdId === CMD.ANALOG_KEY_2 && r.index === i);
+        const fresh = readPkt && readPkt.status === 0 ? parseAnalogRecord(i, readPkt.data) : this.analogCache[i];
+        if (!fresh) {
+          this.onLog(makePacketLog('INFO', null, `Skipped ${keyIds[i]}: could not read 0x1C record`));
+          continue;
+        }
+
+        const out = fresh.rawBytes.slice();
+        const strokeUm = Math.max(500, fresh.strokeSteps * 50 || 4000);
+        const triggerUm = Math.max(50, Math.min(strokeUm, Math.round(cfg.actuationMm * 1000)));
+        let releaseUm = readU16LE(out, 14);
+        if (releaseUm === 0) {
+          releaseUm = Math.max(50, triggerUm - 100);
+        } else if (releaseUm > triggerUm) {
+          releaseUm = triggerUm;
+        }
+
+        const rtMode = cfg.rtEnabled ? (cfg.continuousRt ? 2 : 1) : 0;
+        const rtPressUm = Math.max(20, Math.min(2000, Math.round(cfg.rtPressMm * 1000)));
+        const rtReleaseUm = Math.max(20, Math.min(2000, Math.round(cfg.rtReleaseMm * 1000)));
+
+        out[9] = rtMode;
+        writeU16LE(out, 12, triggerUm);
+        writeU16LE(out, 14, releaseUm);
+        writeU16LE(out, 20, rtPressUm);
+        writeU16LE(out, 22, rtReleaseUm);
+
+        const writeRes = await this.transactRaw([{ cmdId: CMD.ANALOG_KEY_2, index: i, data: out }], 350);
+        const ack = writeRes.find((r) => r.cmdId === CMD.ANALOG_KEY_2 && r.index === i);
+        if (ack && ack.status === 0) {
+          const updated = parseAnalogRecord(i, ack.data);
+          if (updated) this.analogCache[i] = updated;
+          this.onLog(
+            makePacketLog(
+              'TX',
+              out,
+              `Write ${keyIds[i]} OK: ACT ${(triggerUm / 1000).toFixed(2)}mm · RT ${rtMode > 0 ? `ON(${rtMode}) ${(rtPressUm / 1000).toFixed(2)}/${(rtReleaseUm / 1000).toFixed(2)}` : 'OFF'}`
+            )
+          );
+        } else {
+          this.onLog(makePacketLog('INFO', null, `Write ${keyIds[i]} returned status ${ack?.status ?? 'none'}`));
+        }
+      }
+
+      // Safe read-modify-write for key LEDs (0x11)
+      await this.writeRgbInternal(profile.rgb);
+
+      // Commit RAM changes to flash (0x0D with magic constant 0x7296 -> [0x96, 0x72])
+      const savePayload = new Uint8Array([0x96, 0x72]);
+      const saveRes = await this.transactRaw([{ cmdId: CMD.SAVE_ALL, index: 0, data: savePayload }], 600);
+      const saveAck = saveRes.find((r) => r.cmdId === CMD.SAVE_ALL);
+      this.onLog(
+        makePacketLog(
+          saveAck && saveAck.status === 0 ? 'RX' : 'INFO',
+          savePayload,
+          saveAck && saveAck.status === 0
+            ? 'Saved to O3C flash (cmd 0x0D ACK)'
+            : 'Flash save (0x0D) sent — awaiting confirmation'
+        )
+      );
+    });
+  }
+
+  private async writeRgbInternal(rgb: RgbConfig): Promise<void> {
+    const { r, g, b } = hexToRgb(rgb.color);
+    const brightness = rgb.mode === 'off' ? 0 : Math.max(0, Math.min(100, Math.round(rgb.brightness)));
+    for (let i = 0; i < 3; i++) {
+      try {
+        const rd = await this.transactRaw([{ cmdId: CMD.LIGHT, index: i }], 200);
+        const lp = rd.find((x) => x.cmdId === CMD.LIGHT && x.index === i);
+        if (!lp || lp.status !== 0 || lp.data.length < 24) continue;
+        const out = lp.data.slice();
+        out[0x0c] = brightness;
+        out[0x14] = r;
+        out[0x15] = g;
+        out[0x16] = b;
+        await this.transactRaw([{ cmdId: CMD.LIGHT, index: i, data: out }], 200);
+      } catch {
+        // Non-fatal; keep analog save proceeding
+      }
+    }
+    this.onLog(makePacketLog('TX', new Uint8Array([brightness, r, g, b]), `Updated RGB ${rgb.color} @ ${brightness}%`));
+  }
+
+  /**
+   * Sends a live 160x80 BGR565 frame directly to the physical SayoDevice O3C IPS screen
+   * using verified `0x3E` (enter direct display override) + 26x `0x25` chunks (1012B each).
+   */
+  async flashScreenFrame(
+    canvas: HTMLCanvasElement,
+    onProgress?: (pct: number) => void,
+    silent = false
+  ): Promise<void> {
+    return this.enqueue(async () => {
+      const bgr565 = encodeCanvasToBGR565(canvas);
+      const chunkSize = 1012;
+      const totalChunks = Math.ceil(bgr565.length / chunkSize);
+
+      // 0x3E enter direct display mode (payload: 4 zero bytes + 0x01)
+      await this.sendFireAndForget(
+        [{ cmdId: CMD.DISPLAY_OVERRIDE, index: 0, data: new Uint8Array([0, 0, 0, 0, 1]) }],
+        0x04
+      );
+
+      if (!silent) {
+        this.onLog(
+          makePacketLog(
+            'TX',
+            new Uint8Array([0x22, 0x04, 0x3e, 0x00, 0x01]),
+            `Display override ON (0x3E) · ${bgr565.length}B BGR565 (${totalChunks} chunks)`
+          )
+        );
+      }
+
+      for (let i = 0; i < totalChunks; i++) {
+        const offset = i * chunkSize;
+        const slice = bgr565.subarray(offset, offset + chunkSize);
+        const data = new Uint8Array(4 + slice.length);
+        writeU32LE(data, 0, offset);
+        data.set(slice, 4);
+        await this.sendFireAndForget([{ cmdId: CMD.DISPLAY, index: 0, data }], 0x04);
+        if (onProgress && (i % 4 === 0 || i === totalChunks - 1)) {
+          onProgress(Math.round(((i + 1) / totalChunks) * 100));
+        }
+      }
+
+      if (!silent) {
+        this.onLog(
+          makePacketLog('RX', new Uint8Array([0x22, 0x04, 0x25, 0x00]), 'O3C 160×80 frame sent')
+        );
+      }
+    });
+  }
+
+  /**
+   * Exits direct display override (0x3E payload byte = 0x00) to restore the O3C's native screen.
+   */
+  async exitScreenOverride(): Promise<void> {
+    return this.enqueue(async () => {
+      await this.sendFireAndForget(
+        [{ cmdId: CMD.DISPLAY_OVERRIDE, index: 0, data: new Uint8Array([0, 0, 0, 0, 0]) }],
+        0x04
+      );
+      this.onLog(
+        makePacketLog('TX', new Uint8Array([0x22, 0x04, 0x3e, 0x00, 0x00]), 'Restored native O3C screen (0x3E exit)')
+      );
+    });
+  }
+}
+
+export async function connectSayoDevice(): Promise<WebHidDeviceLike> {
+  const nav = navigator as NavigatorWithHid;
+  if (!nav.hid) {
+    throw new Error('WebHID is not supported in this browser. Use Chrome, Edge, Brave, or Opera.');
+  }
+
+  // Strictly request high-speed 1024B API v2 config interface (0xFF12) first
+  const devices = await nav.hid.requestDevice({
+    filters: [{ vendorId: SAYO_VID, usagePage: 0xff12 }],
+  });
+
+  if (!devices.length) {
+    throw new Error('No SayoDevice O3C (0xFF12) selected.');
+  }
+
+  const dev =
+    devices.find((d) => d.collections?.some((c) => c.usagePage === 0xff12)) || devices[0];
+
+  if (!dev.opened) {
+    try {
+      await dev.open();
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      if (/failed to open|notallowed|security|permission/i.test(rawMsg)) {
+        throw new Error(
+          'UDEV_PERMISSION:Failed to open device — Linux hidraw permissions required.'
+        );
+      }
+      throw new Error(rawMsg || 'Failed to open SayoDevice.');
+    }
+  }
+
+  return dev;
+}
+
+export async function simulateSaveProfile(
+  profile: Profile,
+  onLog: (entry: PacketLogEntry) => void
+): Promise<void> {
+  const keyIds: KeyId[] = ['K1', 'K2', 'K3'];
+  onLog(makePacketLog('TX', new Uint8Array([0x22, 0x12, 0x00, 0x00]), 'Handshake (Demo)'));
+  await sleep(70);
+  for (const id of keyIds) {
+    const k = profile.keys[id];
+    onLog(
+      makePacketLog(
+        'TX',
+        null,
+        `Write ${id}: ACT ${k.actuationMm.toFixed(2)}mm · RT ${k.rtEnabled ? `${k.rtPressMm.toFixed(2)}/${k.rtReleaseMm.toFixed(2)}` : 'OFF'} (Demo)`
+      )
+    );
+    await sleep(55);
+  }
+  onLog(makePacketLog('RX', new Uint8Array([0x06, 0x00, 0x0d, 0x00, 0x96, 0x72]), 'Simulated flash save ACK (0x0D)'));
+}
+
+export async function simulateFlashScreen(
+  onProgress: (pct: number) => void,
+  onLog: (entry: PacketLogEntry) => void
+): Promise<void> {
+  onLog(makePacketLog('TX', new Uint8Array([0x22, 0x04, 0x3e, 0x00, 0x01]), 'Display override ON (Demo) · 25600B BGR565'));
+  for (let s = 1; s <= 10; s++) {
+    await sleep(45);
+    onProgress(s * 10);
+  }
+  onLog(makePacketLog('RX', null, 'Simulated 160×80 flash complete (connect USB to write real O3C)'));
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
 }

@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { Download, Grid3X3, RotateCw, Upload, Zap } from 'lucide-react';
+import { Download, Grid3X3, Radio, RotateCcw, RotateCw, Upload, Zap } from 'lucide-react';
 import type { Profile, ScreenConfig, ScreenTemplateId, TelemetrySnapshot } from '../types';
 import { ACCENT_SWATCHES } from '../data/presets';
 import { ScreenCanvas } from './ScreenCanvas';
@@ -11,6 +11,10 @@ interface DisplayStudioPanelProps {
   telemetry: TelemetrySnapshot;
   onUpdateScreen: (patch: Partial<ScreenConfig>) => void;
   onFlashScreen: () => void;
+  onRestoreNativeScreen: () => void;
+  liveStreaming: boolean;
+  onToggleLiveStream: () => void;
+  connected: boolean;
   flashProgress: number | null;
   screenCanvasRef: React.MutableRefObject<HTMLCanvasElement | null>;
 }
@@ -29,6 +33,10 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
   telemetry,
   onUpdateScreen,
   onFlashScreen,
+  onRestoreNativeScreen,
+  liveStreaming,
+  onToggleLiveStream,
+  connected,
   flashProgress,
   screenCanvasRef,
 }) => {
@@ -221,12 +229,12 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
       </div>
 
       {/* Actions */}
-      <div className="flex flex-wrap gap-2.5 border-t border-[var(--border)] pt-5">
+      <div className="flex flex-wrap gap-2 border-t border-[var(--border)] pt-5">
         <button
           type="button"
           disabled={flashProgress !== null}
           onClick={onFlashScreen}
-          className="relative flex flex-1 min-w-[180px] items-center justify-center gap-2 overflow-hidden rounded-lg bg-[var(--accent)] px-4 py-2.5 text-[13px] font-semibold text-white hover:bg-[var(--accent-hover)] transition-colors"
+          className="relative flex flex-1 min-w-[150px] items-center justify-center gap-2 overflow-hidden rounded-lg bg-[var(--accent)] px-4 py-2.5 text-[13px] font-semibold text-white hover:bg-[var(--accent-hover)] transition-colors"
         >
           {flashProgress !== null && (
             <span className="absolute inset-y-0 left-0 bg-black/20" style={{ width: `${flashProgress}%` }} />
@@ -237,20 +245,46 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
 
         <button
           type="button"
+          disabled={!connected}
+          onClick={onToggleLiveStream}
+          title="Continuously stream animated templates (Bongo Cat, Stats HUD, etc.) to your O3C screen"
+          className={`flex items-center gap-1.5 rounded-lg border px-3 py-2.5 font-mono text-[11px] font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+            liveStreaming
+              ? 'border-emerald-500 bg-emerald-500/15 text-emerald-500'
+              : 'border-[var(--border-strong)] bg-[var(--bg-chip)] text-[var(--text-primary)] hover:border-[var(--accent)]'
+          }`}
+        >
+          <Radio className={`h-3.5 w-3.5 ${liveStreaming ? 'animate-pulse' : ''}`} />
+          <span>{liveStreaming ? 'Stop Stream' : 'Live Stream'}</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={!connected}
+          onClick={onRestoreNativeScreen}
+          title="Restore the O3C native built-in screen (0x3E exit)"
+          className="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-3 py-2.5 font-mono text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+          <span>Native</span>
+        </button>
+
+        <button
+          type="button"
           onClick={handleExportPng}
-          className="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-chip)] px-3.5 py-2.5 font-mono text-[11.5px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
+          className="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-chip)] px-3 py-2.5 font-mono text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
         >
           <Download className="h-3.5 w-3.5" />
-          <span>PNG 160×80</span>
+          <span>PNG</span>
         </button>
 
         <button
           type="button"
           onClick={handleExportBin}
-          className="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-chip)] px-3.5 py-2.5 font-mono text-[11.5px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
+          className="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-chip)] px-3 py-2.5 font-mono text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
         >
           <Download className="h-3.5 w-3.5" />
-          <span>RGB565 .bin</span>
+          <span>.bin</span>
         </button>
       </div>
     </div>

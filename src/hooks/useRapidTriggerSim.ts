@@ -50,15 +50,11 @@ function evaluateRapidTrigger(
   }
 
   if (cfg.continuousRt && clamped >= effBot) {
-    pressed = true;
-    peak = clamped;
-    trough = clamped;
-    return { nextPressed: pressed, nextPeak: peak, nextTrough: trough };
+    return { nextPressed: true, nextPeak: clamped, nextTrough: clamped };
   }
 
   if (!pressed) {
     if (clamped < trough) trough = clamped;
-    // Initial press via actuation point or rapid re-trigger from trough
     const canRetrigger = cfg.continuousRt || clamped >= cfg.actuationMm;
     if (clamped >= cfg.actuationMm && (prev.peakMm === 0 || clamped >= trough + cfg.rtPressMm)) {
       pressed = true;
@@ -81,9 +77,16 @@ function evaluateRapidTrigger(
   return { nextPressed: pressed, nextPeak: peak, nextTrough: trough };
 }
 
-export function useRapidTriggerSim(profile: Profile) {
+export function useRapidTriggerSim(
+  profile: Profile,
+  liveHardwareDepthRef: React.MutableRefObject<Record<KeyId, number> | null>,
+  tareOffsets: Record<KeyId, number> | null
+) {
   const profileRef = useRef(profile);
   profileRef.current = profile;
+
+  const tareRef = useRef(tareOffsets);
+  tareRef.current = tareOffsets;
 
   const stateRef = useRef<Record<KeyId, KeyTelemetry>>({
     K1: initialKeyTelemetry(),
@@ -169,7 +172,7 @@ export function useRapidTriggerSim(profile: Profile) {
     };
   }, []);
 
-  // Physics + Rapid Trigger simulation loop
+  // Physics + Real Hardware Hall-Effect Telemetry loop
   useEffect(() => {
     let rafId = 0;
     let lastTime = performance.now();
@@ -181,25 +184,36 @@ export function useRapidTriggerSim(profile: Profile) {
 
       let changed = false;
       const keys = stateRef.current;
+      const hwDepth = liveHardwareDepthRef.current;
+      const tare = tareRef.current;
 
       for (const id of KEY_IDS) {
         const k = keys[id];
         const cfg = profileRef.current.keys[id];
         const manual = manualDepthRef.current[id];
 
-        let targetDepth = k.physicalDown ? 4.0 : 0.0;
+        let snappedDepth = 0;
+        let evalDepth = 0;
+
         if (manual !== null && manual !== undefined) {
-          targetDepth = manual;
+          snappedDepth = manual;
+          evalDepth = manual;
+        } else if (hwDepth !== null) {
+          // Real live hardware Hall sensor reading from SayoDevice O3C (0x15)!
+          const rawMm = hwDepth[id];
+          const offset = tare ? tare[id] : 0;
+          snappedDepth = Math.max(0, Math.min(4.0, rawMm - offset));
+          evalDepth = snappedDepth;
+        } else {
+          // Demo simulation physics
+          const targetDepth = k.physicalDown ? 4.0 : 0.0;
+          const speed = k.physicalDown ? 38 : 26;
+          const nextDepth = k.depthMm + (targetDepth - k.depthMm) * Math.min(1, dt * speed);
+          snappedDepth = Math.abs(nextDepth - targetDepth) < 0.008 ? targetDepth : nextDepth;
+          evalDepth = snappedDepth;
         }
 
-        const speed = k.physicalDown ? 38 : 26;
-        const nextDepth =
-          manual !== null && manual !== undefined
-            ? manual
-            : k.depthMm + (targetDepth - k.depthMm) * Math.min(1, dt * speed);
-        const snappedDepth = Math.abs(nextDepth - targetDepth) < 0.008 ? targetDepth : nextDepth;
-
-        const { nextPressed, nextPeak, nextTrough } = evaluateRapidTrigger(k, snappedDepth, cfg);
+        const { nextPressed, nextPeak, nextTrough } = evaluateRapidTrigger(k, evalDepth, cfg);
         if (nextPressed && !k.pressed) {
           pressTimesRef.current.push(now);
           totalCountRef.current += 1;
@@ -210,7 +224,7 @@ export function useRapidTriggerSim(profile: Profile) {
           changed = true;
         }
 
-        if (Math.abs(snappedDepth - k.depthMm) > 0.001) {
+        if (Math.abs(snappedDepth - k.depthMm) > 0.002) {
           changed = true;
         }
 
@@ -220,7 +234,6 @@ export function useRapidTriggerSim(profile: Profile) {
         k.troughMm = nextTrough;
       }
 
-      // Prune presses older than 1s
       const cutoff = now - 1000;
       while (pressTimesRef.current.length && pressTimesRef.current[0] < cutoff) {
         pressTimesRef.current.shift();
@@ -228,7 +241,6 @@ export function useRapidTriggerSim(profile: Profile) {
       const kps = pressTimesRef.current.length;
       if (kps > maxKpsRef.current) maxKpsRef.current = kps;
 
-      // Update sparkline history every 180ms
       if (now - lastHistTickRef.current >= 180) {
         lastHistTickRef.current = now;
         historyRef.current = [...historyRef.current.slice(1), kps];
@@ -255,7 +267,7 @@ export function useRapidTriggerSim(profile: Profile) {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, []);
+  }, [liveHardwareDepthRef]);
 
   return {
     snapshot,

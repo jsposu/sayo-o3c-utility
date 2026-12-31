@@ -13,6 +13,7 @@ interface HeaderProps {
   onSelectProfile: (id: string) => void;
   connected: boolean;
   deviceName: string | null;
+  firmwareHex: string | null;
   pollingRate: number;
   onConnect: () => void;
   onDisconnect: () => void;
@@ -38,6 +39,7 @@ export const Header: React.FC<HeaderProps> = ({
   onSelectProfile,
   connected,
   deviceName,
+  firmwareHex,
   pollingRate,
   onConnect,
   onDisconnect,
@@ -162,12 +164,14 @@ export const Header: React.FC<HeaderProps> = ({
                       className={`h-2 w-2 rounded-full ${connected ? 'bg-emerald-500' : 'bg-amber-500'}`}
                     />
                     <span className="font-mono text-[12px] font-semibold">
-                      {connected ? deviceName || 'O3C // CONNECTED' : 'INTERACTIVE DEMO MODE'}
+                      {connected
+                        ? `${deviceName || 'O3C'}${firmwareHex ? ` · FW ${firmwareHex}` : ''}`
+                        : 'INTERACTIVE DEMO MODE'}
                     </span>
                   </div>
                   <p className="mt-1 text-[11px] text-[var(--text-muted)]">
                     {hidSupported
-                      ? 'WebHID ready (VID 0x8089 · 0xFF00 / 0xFF11 / 0xFF12).'
+                      ? 'WebHID API v2 (VID 0x8089 · Report 0x22 · 0xFF12).'
                       : 'WebHID unavailable. Use Chrome, Edge, Brave, or Opera for USB.'}
                   </p>
                 </div>
