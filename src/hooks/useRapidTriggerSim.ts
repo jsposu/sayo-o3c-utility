@@ -3,6 +3,11 @@ import type { KeyConfig, KeyId, KeyTelemetry, Profile, TelemetrySnapshot } from 
 
 const KEY_IDS: KeyId[] = ['K1', 'K2', 'K3'];
 
+export interface LiveHardwareState {
+  depthMm: Record<KeyId, number>;
+  keyMask: number;
+}
+
 function initialKeyTelemetry(): KeyTelemetry {
   return {
     depthMm: 0,
@@ -79,7 +84,7 @@ function evaluateRapidTrigger(
 
 export function useRapidTriggerSim(
   profile: Profile,
-  liveHardwareDepthRef: React.MutableRefObject<Record<KeyId, number> | null>,
+  liveHardwareRef: React.MutableRefObject<LiveHardwareState | null>,
   tareOffsets: Record<KeyId, number> | null
 ) {
   const profileRef = useRef(profile);
@@ -136,7 +141,7 @@ export function useRapidTriggerSim(
     historyRef.current = Array(32).fill(0);
   }, []);
 
-  // Listen to real keyboard presses matching current profile bindings
+  // Listen to real OS keyboard presses ALWAYS (works both in Demo Mode AND during Live Stream!)
   useEffect(() => {
     const onDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -172,7 +177,7 @@ export function useRapidTriggerSim(
     };
   }, []);
 
-  // Physics + Real Hardware Hall-Effect Telemetry loop
+  // Combined physics + real hardware Hall-effect (0x15) + key status mask (0x1E) + OS keypresses
   useEffect(() => {
     let rafId = 0;
     let lastTime = performance.now();
@@ -184,28 +189,35 @@ export function useRapidTriggerSim(
 
       let changed = false;
       const keys = stateRef.current;
-      const hwDepth = liveHardwareDepthRef.current;
+      const hw = liveHardwareRef.current;
       const tare = tareRef.current;
 
-      for (const id of KEY_IDS) {
+      for (let i = 0; i < KEY_IDS.length; i++) {
+        const id = KEY_IDS[i];
         const k = keys[id];
         const cfg = profileRef.current.keys[id];
         const manual = manualDepthRef.current[id];
 
         let snappedDepth = 0;
         let evalDepth = 0;
+        let forcedDown = false;
 
         if (manual !== null && manual !== undefined) {
           snappedDepth = manual;
           evalDepth = manual;
-        } else if (hwDepth !== null) {
-          // Real live hardware Hall sensor reading from SayoDevice O3C (0x15)!
-          const rawMm = hwDepth[id];
+        } else if (hw !== null) {
+          const rawMm = hw.depthMm[id];
           const offset = tare ? tare[id] : 0;
-          snappedDepth = Math.max(0, Math.min(4.0, rawMm - offset));
+          const hwRel = Math.max(0, Math.min(4.0, rawMm - offset));
+          // Combine OS keydown + hardware 0x15 travel so fast taps never drop during Live Stream!
+          if (k.physicalDown) {
+            snappedDepth = Math.max(hwRel, Math.min(4.0, Math.max(cfg.actuationMm + 0.5, k.depthMm + dt * 28)));
+            forcedDown = true;
+          } else {
+            snappedDepth = hwRel;
+          }
           evalDepth = snappedDepth;
         } else {
-          // Demo simulation physics
           const targetDepth = k.physicalDown ? 4.0 : 0.0;
           const speed = k.physicalDown ? 38 : 26;
           const nextDepth = k.depthMm + (targetDepth - k.depthMm) * Math.min(1, dt * speed);
@@ -213,7 +225,9 @@ export function useRapidTriggerSim(
           evalDepth = snappedDepth;
         }
 
-        const { nextPressed, nextPeak, nextTrough } = evaluateRapidTrigger(k, evalDepth, cfg);
+        const evalRes = evaluateRapidTrigger(k, evalDepth, cfg);
+        const nextPressed = forcedDown ? true : evalRes.nextPressed;
+
         if (nextPressed && !k.pressed) {
           pressTimesRef.current.push(now);
           totalCountRef.current += 1;
@@ -230,8 +244,8 @@ export function useRapidTriggerSim(
 
         k.depthMm = snappedDepth;
         k.pressed = nextPressed;
-        k.peakMm = nextPeak;
-        k.troughMm = nextTrough;
+        k.peakMm = evalRes.nextPeak;
+        k.troughMm = evalRes.nextTrough;
       }
 
       const cutoff = now - 1000;
@@ -267,7 +281,7 @@ export function useRapidTriggerSim(
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [liveHardwareDepthRef]);
+  }, [liveHardwareRef]);
 
   return {
     snapshot,

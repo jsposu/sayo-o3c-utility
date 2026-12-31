@@ -36,6 +36,7 @@ export interface ScreenConfig {
   template: ScreenTemplateId;
   gamerTag: string;
   accentColor: string;
+  colorOrder?: 'rgb565' | 'bgr565';
   brightness: number; // 10 - 100
   rotation: 0 | 180;
   showPixelGrid: boolean;

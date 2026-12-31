@@ -56,6 +56,8 @@ interface NavigatorWithHid extends Navigator {
       filters: Array<{ vendorId: number; usagePage?: number }>;
     }) => Promise<WebHidDeviceLike[]>;
     getDevices: () => Promise<WebHidDeviceLike[]>;
+    addEventListener?: (type: string, listener: (ev: Event) => void) => void;
+    removeEventListener?: (type: string, listener: (ev: Event) => void) => void;
   };
 }
 
@@ -286,10 +288,14 @@ function decodeUtf16Le(data: Uint8Array): string {
 }
 
 /**
- * Encodes a 160x80 canvas into little-endian BGR565 bytes (25,600 bytes)
- * matching SayoDevice O3C direct display streaming (`0x3E` + `0x25`).
+ * Encodes a 160x80 canvas into little-endian 16-bit 565 bytes (25,600 bytes)
+ * for SayoDevice O3C direct display streaming (`0x3E` + `0x25`).
+ * Default `rgb565` matches orange=#FF4D00 correctly; `bgr565` swaps R/B for alternate panels.
  */
-export function encodeCanvasToBGR565(canvas: HTMLCanvasElement): Uint8Array {
+export function encodeCanvasToDisplay565(
+  canvas: HTMLCanvasElement,
+  colorOrder: 'rgb565' | 'bgr565' = 'rgb565'
+): Uint8Array {
   const w = 160;
   const h = 80;
   const off = document.createElement('canvas');
@@ -304,9 +310,12 @@ export function encodeCanvasToBGR565(canvas: HTMLCanvasElement): Uint8Array {
     const r = data[i * 4];
     const g = data[i * 4 + 1];
     const b = data[i * 4 + 2];
-    const bgr565 = ((b >> 3) << 11) | ((g >> 2) << 5) | (r >> 3);
-    out[i * 2] = bgr565 & 0xff;
-    out[i * 2 + 1] = (bgr565 >> 8) & 0xff;
+    const packed =
+      colorOrder === 'bgr565'
+        ? ((b >> 3) << 11) | ((g >> 2) << 5) | (r >> 3)
+        : ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+    out[i * 2] = packed & 0xff;
+    out[i * 2 + 1] = (packed >> 8) & 0xff;
   }
   return out;
 }
@@ -648,41 +657,31 @@ export class SayoClient {
   }
 
   /**
-   * Reads real live Hall-effect travel in mm for all 3 keys simultaneously via cmd 0x15 (subcmd 0x01).
+   * Reads real live Hall-effect travel (0x15) AND key status bitmask (0x1E) in one 1024B packet.
    */
-  async pollAnalogTravel(): Promise<Record<KeyId, number> | null> {
+  async pollLiveState(): Promise<{ depthMm: Record<KeyId, number>; keyMask: number } | null> {
     if (this.closed || !this.device.opened) return null;
     try {
       const res = await this.enqueue(() =>
         this.transactRaw(
-          [{ cmdId: CMD.HALL_INFO_UM, index: 0x01, data: new Uint8Array([0x00]) }],
+          [
+            { cmdId: CMD.HALL_INFO_UM, index: 0x01, data: new Uint8Array([0x00]) },
+            { cmdId: CMD.KEY_STATUS, index: 0x00 },
+          ],
           120
         )
       );
       const p = res.find((r) => r.cmdId === CMD.HALL_INFO_UM && r.index === 0x01);
       if (!p || p.data.length < 6) return null;
-      // Cache original onboard ScreenMain (0x22) layers 0..7 so user can inspect/restore later
-      try {
-        const scRes = await this.transactRaw(
-          [0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({ cmdId: CMD.SCREEN_MAIN, index: i })),
-          300
-        );
-        const cached: Uint8Array[] = [];
-        for (let i = 0; i < 8; i++) {
-          const sp = scRes.find((r) => r.cmdId === CMD.SCREEN_MAIN && r.index === i);
-          if (sp && sp.status === 0 && sp.data.length === 56) {
-            cached.push(sp.data.slice());
-          }
-        }
-        if (cached.length === 8) this.originalScreenLayers = cached;
-      } catch {
-        // Optional cache
-      }
-
+      const ks = res.find((r) => r.cmdId === CMD.KEY_STATUS);
+      const keyMask = ks && ks.data.length >= 1 ? ks.data[0] : 0;
       return {
-        K1: Math.min(4.0, readU16LE(p.data, 0) / 1000),
-        K2: Math.min(4.0, readU16LE(p.data, 2) / 1000),
-        K3: Math.min(4.0, readU16LE(p.data, 4) / 1000),
+        depthMm: {
+          K1: Math.min(4.0, readU16LE(p.data, 0) / 1000),
+          K2: Math.min(4.0, readU16LE(p.data, 2) / 1000),
+          K3: Math.min(4.0, readU16LE(p.data, 4) / 1000),
+        },
+        keyMask,
       };
     } catch {
       return null;
@@ -898,18 +897,19 @@ export class SayoClient {
   }
 
   /**
-   * Sends a live 160x80 BGR565 frame directly to the physical SayoDevice O3C IPS screen
+   * Sends a live 160x80 16-bit 565 frame directly to the physical SayoDevice O3C IPS screen
    * using verified `0x3E` (enter direct display override) + 26x `0x25` chunks (1012B each).
    */
   async flashScreenFrame(
     canvas: HTMLCanvasElement,
+    colorOrder: 'rgb565' | 'bgr565' = 'rgb565',
     onProgress?: (pct: number) => void,
     silent = false
   ): Promise<void> {
     return this.enqueue(async () => {
-      const bgr565 = encodeCanvasToBGR565(canvas);
+      const frame = encodeCanvasToDisplay565(canvas, colorOrder);
       const chunkSize = 1012;
-      const totalChunks = Math.ceil(bgr565.length / chunkSize);
+      const totalChunks = Math.ceil(frame.length / chunkSize);
 
       // 0x3E enter direct display mode (payload: 4 zero bytes + 0x01)
       await this.sendFireAndForget(
@@ -922,14 +922,14 @@ export class SayoClient {
           makePacketLog(
             'TX',
             new Uint8Array([0x22, 0x04, 0x3e, 0x00, 0x01]),
-            `Display override ON (0x3E) · ${bgr565.length}B BGR565 (${totalChunks} chunks)`
+            `Display override ON (0x3E) · ${frame.length}B ${colorOrder.toUpperCase()} (${totalChunks} chunks)`
           )
         );
       }
 
       for (let i = 0; i < totalChunks; i++) {
         const offset = i * chunkSize;
-        const slice = bgr565.subarray(offset, offset + chunkSize);
+        const slice = frame.subarray(offset, offset + chunkSize);
         const data = new Uint8Array(4 + slice.length);
         writeU32LE(data, 0, offset);
         data.set(slice, 4);
@@ -941,7 +941,7 @@ export class SayoClient {
 
       if (!silent) {
         this.onLog(
-          makePacketLog('RX', new Uint8Array([0x22, 0x04, 0x25, 0x00]), 'O3C 160×80 frame sent')
+          makePacketLog('RX', new Uint8Array([0x22, 0x04, 0x25, 0x00]), `O3C 160×80 frame sent (${colorOrder.toUpperCase()})`)
         );
       }
     });
@@ -1081,39 +1081,16 @@ export async function connectSayoDevice(): Promise<WebHidDeviceLike> {
   return dev;
 }
 
-export async function simulateSaveProfile(
-  profile: Profile,
-  onLog: (entry: PacketLogEntry) => void
-): Promise<void> {
-  const keyIds: KeyId[] = ['K1', 'K2', 'K3'];
-  onLog(makePacketLog('TX', new Uint8Array([0x22, 0x12, 0x00, 0x00]), 'Handshake (Demo)'));
-  await sleep(70);
-  for (const id of keyIds) {
-    const k = profile.keys[id];
-    onLog(
-      makePacketLog(
-        'TX',
-        null,
-        `Write ${id}: ACT ${k.actuationMm.toFixed(2)}mm · RT ${k.rtEnabled ? `${k.rtPressMm.toFixed(2)}/${k.rtReleaseMm.toFixed(2)}` : 'OFF'} (Demo)`
-      )
-    );
-    await sleep(55);
-  }
-  onLog(makePacketLog('RX', new Uint8Array([0x06, 0x00, 0x0d, 0x00, 0x96, 0x72]), 'Simulated flash save ACK (0x0D)'));
-}
-
-export async function simulateFlashScreen(
-  onProgress: (pct: number) => void,
-  onLog: (entry: PacketLogEntry) => void
-): Promise<void> {
-  onLog(makePacketLog('TX', new Uint8Array([0x22, 0x04, 0x3e, 0x00, 0x01]), 'Display override ON (Demo) · 25600B BGR565'));
-  for (let s = 1; s <= 10; s++) {
-    await sleep(45);
-    onProgress(s * 10);
-  }
-  onLog(makePacketLog('RX', null, 'Simulated 160×80 flash complete (connect USB to write real O3C)'));
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
+export function subscribeHidDisconnect(
+  targetDevice: WebHidDeviceLike,
+  onDisconnected: () => void
+): () => void {
+  const nav = navigator as NavigatorWithHid;
+  if (!nav.hid?.addEventListener) return () => {};
+  const handler = (ev: Event) => {
+    const dev = (ev as unknown as { device?: WebHidDeviceLike }).device;
+    if (dev === targetDevice) onDisconnected();
+  };
+  nav.hid.addEventListener('disconnect', handler);
+  return () => nav.hid?.removeEventListener?.('disconnect', handler);
 }

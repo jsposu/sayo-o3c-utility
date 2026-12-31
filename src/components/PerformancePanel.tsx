@@ -1,17 +1,20 @@
 import React from 'react';
 import { ArrowRight, Copy, Radio, RotateCcw, Save, Zap } from 'lucide-react';
-import type { KeyConfig, KeyId, PollingRate, Profile, ScreenTemplateId, TelemetrySnapshot } from '../types';
+import type { KeyConfig, KeyId, PollingRate, Profile, ScreenConfig, ScreenTemplateId, TelemetrySnapshot } from '../types';
+import { ACCENT_SWATCHES } from '../data/presets';
 import { ScreenCanvas } from './ScreenCanvas';
 
 interface PerformancePanelProps {
   profile: Profile;
   telemetry: TelemetrySnapshot;
-  selectedKey: KeyId | 'ALL';
-  onSelectKey: (k: KeyId | 'ALL') => void;
-  onUpdateKeyConfig: (scope: KeyId | 'ALL', patch: Partial<KeyConfig>) => void;
+  selectedKeys: KeyId[];
+  onToggleKey: (k: KeyId) => void;
+  onSelectAllKeys: () => void;
+  onUpdateKeyConfig: (targets: KeyId[], patch: Partial<KeyConfig>) => void;
   onApplyKeyToAll: (source: KeyId) => void;
   onUpdatePollingRate: (hz: PollingRate) => void;
   onSelectScreenTemplate: (tpl: ScreenTemplateId) => void;
+  onUpdateScreen: (patch: Partial<ScreenConfig>) => void;
   onFlashScreen: () => void;
   onSavePermanentScreen: () => void;
   onRestoreNativeScreen: () => void;
@@ -62,12 +65,14 @@ const ToggleSwitch: React.FC<{
 export const PerformancePanel: React.FC<PerformancePanelProps> = ({
   profile,
   telemetry,
-  selectedKey,
-  onSelectKey,
+  selectedKeys,
+  onToggleKey,
+  onSelectAllKeys,
   onUpdateKeyConfig,
   onApplyKeyToAll,
   onUpdatePollingRate,
   onSelectScreenTemplate,
+  onUpdateScreen,
   onFlashScreen,
   onSavePermanentScreen,
   onRestoreNativeScreen,
@@ -80,7 +85,9 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
   saving,
   connected,
 }) => {
-  const refKey: KeyConfig = selectedKey === 'ALL' ? profile.keys.K1 : profile.keys[selectedKey];
+  const allSelected = selectedKeys.length === 3;
+  const primaryKey: KeyId = selectedKeys[0] || 'K1';
+  const refKey: KeyConfig = profile.keys[primaryKey];
   const rulerPct = Math.max(0, Math.min(100, (refKey.actuationMm / 4.0) * 100));
 
   return (
@@ -93,14 +100,8 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
               <h2 className="text-[19px] font-semibold tracking-tight text-[var(--text-primary)]">
                 Actuation &amp; Rapid Trigger
               </h2>
-              <span
-                className={`rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold ${
-                  connected
-                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-500'
-                    : 'border-[var(--border)] bg-[var(--bg-chip)] text-[var(--text-muted)]'
-                }`}
-              >
-                {connected ? 'LIVE HW' : 'DEMO SIM'}
+              <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-emerald-500">
+                LIVE HW
               </span>
             </div>
             <p className="mt-0.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
@@ -108,22 +109,42 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
             </p>
           </div>
 
-          {/* Scope selector */}
-          <div className="flex items-center rounded-lg border border-[var(--border)] bg-[var(--bg-chip)] p-0.5 font-mono text-[11px]">
-            {(['ALL', 'K1', 'K2', 'K3'] as const).map((s) => (
+          {/* Multi-select key chips (toggle K1/K2/K3 independently or click All!) */}
+          <div className="flex flex-col items-end gap-1">
+            <div className="flex items-center gap-0.5 rounded-lg border border-[var(--border)] bg-[var(--bg-chip)] p-0.5 font-mono text-[11px]">
               <button
-                key={s}
                 type="button"
-                onClick={() => onSelectKey(s)}
+                onClick={onSelectAllKeys}
                 className={`rounded-md px-2 py-1 font-medium transition-colors ${
-                  selectedKey === s
+                  allSelected
                     ? 'bg-[var(--bg-card)] text-[var(--accent)] shadow-sm'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                {s === 'ALL' ? 'All' : s}
+                All
               </button>
-            ))}
+              {(['K1', 'K2', 'K3'] as KeyId[]).map((k) => {
+                const active = selectedKeys.includes(k);
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => onToggleKey(k)}
+                    title={`Toggle ${k} in selection (select 1, 2, or all 3 keys)`}
+                    className={`rounded-md px-2 py-1 font-medium transition-colors ${
+                      active
+                        ? 'bg-[var(--bg-card)] text-[var(--accent)] shadow-sm'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {k}
+                  </button>
+                );
+              })}
+            </div>
+            <span className="font-mono text-[9.5px] text-[var(--text-muted)]">
+              Editing: <strong className="text-[var(--accent)]">{selectedKeys.join(' + ')}</strong>
+            </span>
           </div>
         </div>
 
@@ -140,7 +161,7 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
               max={4.0}
               step={0.05}
               value={refKey.actuationMm}
-              onChange={(e) => onUpdateKeyConfig(selectedKey, { actuationMm: parseFloat(e.target.value) })}
+              onChange={(e) => onUpdateKeyConfig(selectedKeys, { actuationMm: parseFloat(e.target.value) })}
               className="studio-slider"
               style={{
                 background: `linear-gradient(to right, var(--accent) 0%, var(--accent) ${((refKey.actuationMm - 0.1) / 3.9) * 100}%, var(--slider-track) ${((refKey.actuationMm - 0.1) / 3.9) * 100}%, var(--slider-track) 100%)`,
@@ -163,7 +184,7 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
               step={0.05}
               disabled={!refKey.rtEnabled}
               value={refKey.rtPressMm}
-              onChange={(e) => onUpdateKeyConfig(selectedKey, { rtPressMm: parseFloat(e.target.value) })}
+              onChange={(e) => onUpdateKeyConfig(selectedKeys, { rtPressMm: parseFloat(e.target.value) })}
               className="studio-slider disabled:opacity-40"
               style={{
                 background: `linear-gradient(to right, var(--accent) 0%, var(--accent) ${((refKey.rtPressMm - 0.05) / 1.95) * 100}%, var(--slider-track) ${((refKey.rtPressMm - 0.05) / 1.95) * 100}%, var(--slider-track) 100%)`,
@@ -186,7 +207,7 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
               step={0.05}
               disabled={!refKey.rtEnabled}
               value={refKey.rtReleaseMm}
-              onChange={(e) => onUpdateKeyConfig(selectedKey, { rtReleaseMm: parseFloat(e.target.value) })}
+              onChange={(e) => onUpdateKeyConfig(selectedKeys, { rtReleaseMm: parseFloat(e.target.value) })}
               className="studio-slider disabled:opacity-40"
               style={{
                 background: `linear-gradient(to right, var(--accent) 0%, var(--accent) ${((refKey.rtReleaseMm - 0.05) / 1.95) * 100}%, var(--slider-track) ${((refKey.rtReleaseMm - 0.05) / 1.95) * 100}%, var(--slider-track) 100%)`,
@@ -224,12 +245,12 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
           <ToggleSwitch
             label="Rapid Trigger ON"
             checked={refKey.rtEnabled}
-            onChange={(next) => onUpdateKeyConfig(selectedKey, { rtEnabled: next })}
+            onChange={(next) => onUpdateKeyConfig(selectedKeys, { rtEnabled: next })}
           />
           <ToggleSwitch
             label="Continuous RT"
             checked={refKey.continuousRt}
-            onChange={(next) => onUpdateKeyConfig(selectedKey, { continuousRt: next })}
+            onChange={(next) => onUpdateKeyConfig(selectedKeys, { continuousRt: next })}
           />
         </div>
 
@@ -255,12 +276,12 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => onApplyKeyToAll(selectedKey === 'ALL' ? 'K1' : selectedKey)}
+              onClick={() => onApplyKeyToAll(primaryKey)}
               className="flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] px-3 py-1.5 font-mono text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors"
-              title="Copy this key's Actuation and Rapid Trigger settings to K1, K2, and K3"
+              title={`Copy ${primaryKey}'s Actuation and Rapid Trigger settings to K1, K2, and K3`}
             >
               <Copy className="h-3.5 w-3.5" />
-              <span>{selectedKey === 'ALL' ? 'Copy K1 → All' : `Apply ${selectedKey} to All`}</span>
+              <span>{allSelected ? 'Sync K1 → All' : `Apply ${primaryKey} to All`}</span>
             </button>
 
             <button
@@ -304,26 +325,51 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
           </div>
         </div>
 
-        {/* Preset chips */}
-        <div className="mt-4 flex flex-wrap gap-2">
-          {QUICK_CHIPS.map((chip) => {
-            const active = profile.screen.template === chip.id;
-            return (
+        {/* Preset chips + Quick screen accent color */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap gap-1.5">
+            {QUICK_CHIPS.map((chip) => {
+              const active = profile.screen.template === chip.id;
+              return (
+                <button
+                  key={chip.id}
+                  type="button"
+                  onClick={() => onSelectScreenTemplate(chip.id)}
+                  className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 font-mono text-[11px] font-medium transition-all ${
+                    active
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                      : 'border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {active && <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />}
+                  <span>{chip.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex items-center gap-1.5" title="Display accent color">
+            {ACCENT_SWATCHES.slice(0, 4).map((sw) => (
               <button
-                key={chip.id}
+                key={sw.hex}
                 type="button"
-                onClick={() => onSelectScreenTemplate(chip.id)}
-                className={`flex items-center gap-1.5 rounded-md border px-3 py-1.5 font-mono text-[11.5px] font-medium transition-all ${
-                  active
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
-                    : 'border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                aria-label={sw.name}
+                onClick={() => onUpdateScreen({ accentColor: sw.hex })}
+                className={`h-5 w-5 rounded border transition-transform hover:scale-110 ${
+                  profile.screen.accentColor.toUpperCase() === sw.hex
+                    ? 'ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--bg-card)]'
+                    : 'border-black/20'
                 }`}
-              >
-                {active && <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />}
-                <span>{chip.label}</span>
-              </button>
-            );
-          })}
+                style={{ backgroundColor: sw.hex }}
+              />
+            ))}
+            <input
+              type="color"
+              aria-label="Custom display accent color"
+              value={profile.screen.accentColor}
+              onChange={(e) => onUpdateScreen({ accentColor: e.target.value })}
+              className="h-5 w-5 cursor-pointer rounded border border-[var(--border)] bg-transparent p-0"
+            />
+          </div>
         </div>
 
         {/* Primary vermilion CTA + Stream / Save Permanent / Restore */}

@@ -34,14 +34,8 @@ export const RgbPanel: React.FC<RgbPanelProps> = ({
         <div>
           <div className="flex items-center gap-2">
             <h2 className="text-[19px] font-semibold tracking-tight">RGB Lighting</h2>
-            <span
-              className={`rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold ${
-                connected
-                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-500'
-                  : 'border-[var(--border)] bg-[var(--bg-chip)] text-[var(--text-muted)]'
-              }`}
-            >
-              {connected ? 'LIVE HW' : 'DEMO SIM'}
+            <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 font-mono text-[9.5px] font-semibold text-emerald-500">
+              LIVE HW
             </span>
           </div>
           <p className="mt-0.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
@@ -146,9 +140,7 @@ export const RgbPanel: React.FC<RgbPanelProps> = ({
       {/* Save RGB to Flash */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-5">
         <p className="text-[11.5px] text-[var(--text-muted)] max-w-[260px]">
-          {connected
-            ? 'Changes preview live on your O3C LEDs. Click Save to persist in flash.'
-            : 'Connect via USB-C to control the real SayoDevice O3C LEDs live.'}
+          Changes preview live on your O3C LEDs. Click Save to persist in flash.
         </p>
         <button
           type="button"

@@ -4,10 +4,9 @@ import {
   connectSayoDevice,
   makePacketLog,
   SayoClient,
-  simulateFlashScreen,
-  simulateSaveProfile,
+  subscribeHidDisconnect,
 } from './hid/sayoProtocol';
-import { useRapidTriggerSim } from './hooks/useRapidTriggerSim';
+import { useRapidTriggerSim, type LiveHardwareState } from './hooks/useRapidTriggerSim';
 import type {
   KeyConfig,
   KeyId,
@@ -21,16 +20,20 @@ import type {
   ThemeMode,
 } from './types';
 import { Header } from './components/Header';
+import { LandingScreen } from './components/LandingScreen';
 import { DeviceStage } from './components/DeviceStage';
 import { PerformancePanel } from './components/PerformancePanel';
 import { DisplayStudioPanel } from './components/DisplayStudioPanel';
 import { KeybindsPanel } from './components/KeybindsPanel';
 import { RgbPanel } from './components/RgbPanel';
+import { UnsavedChangesBar } from './components/UnsavedChangesBar';
 
 const STORAGE_PROFILES = 'sayo_o3c_profiles_v1';
 const STORAGE_ACTIVE = 'sayo_o3c_active_v1';
 const STORAGE_THEME = 'sayo_o3c_theme_v1';
 const STORAGE_PHOTO = 'sayo_o3c_custom_photo_v1';
+
+type DirtySection = 'Keys' | 'Keybinds' | 'RGB' | 'Display';
 
 function loadProfiles(): Profile[] {
   try {
@@ -55,13 +58,16 @@ export function App() {
   const [activeProfileId, setActiveProfileId] = useState<string>(
     () => localStorage.getItem(STORAGE_ACTIVE) || 'osu'
   );
-  const [selectedKey, setSelectedKey] = useState<KeyId | 'ALL'>('ALL');
+  // True multi-key selection: default all 3 selected, toggle K1/K2/K3 independently!
+  const [selectedKeys, setSelectedKeys] = useState<KeyId[]>(['K1', 'K2', 'K3']);
   const [customPhotoUrl, setCustomPhotoUrl] = useState<string | null>(
     () => localStorage.getItem(STORAGE_PHOTO)
   );
 
-  // Real WebHID SayoClient state
+  // Real WebHID SayoClient state (editor is gated strictly on connected client)
   const [client, setClient] = useState<SayoClient | null>(null);
+  const [connecting, setConnecting] = useState(false);
+  const [connectError, setConnectError] = useState<string | null>(null);
   const [deviceName, setDeviceName] = useState<string | null>(null);
   const [firmwareHex, setFirmwareHex] = useState<string | null>(null);
   const [udevHintVisible, setUdevHintVisible] = useState(false);
@@ -72,20 +78,25 @@ export function App() {
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Live hardware Hall-effect depth ref + optional visual tare baseline
-  const liveHardwareDepthRef = useRef<Record<KeyId, number> | null>(null);
+  // Persistent unsaved changes tracking across ALL tabs
+  const [dirtySections, setDirtySections] = useState<DirtySection[]>([]);
+  const savedProfileRef = useRef<Profile | null>(null);
+
+  // Live hardware Hall-effect + key mask ref + visual tare baseline
+  const liveHardwareRef = useRef<LiveHardwareState | null>(null);
   const [tareEnabled, setTareEnabled] = useState(false);
   const [tareOffsets, setTareOffsets] = useState<Record<KeyId, number> | null>(null);
   const [hasRestOffset, setHasRestOffset] = useState(false);
 
   const screenCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const busyIoRef = useRef(false);
+  const unsubDisconnectRef = useRef<(() => void) | null>(null);
 
   const activeProfile =
     profiles.find((p) => p.id === activeProfileId) || profiles[0];
 
   const { snapshot, pressKey, releaseKey, setManualDepth, resetCounters } =
-    useRapidTriggerSim(activeProfile, liveHardwareDepthRef, tareEnabled ? tareOffsets : null);
+    useRapidTriggerSim(activeProfile, liveHardwareRef, tareEnabled ? tareOffsets : null);
 
   // Sync theme attribute to <html>
   useEffect(() => {
@@ -109,16 +120,15 @@ export function App() {
   // Cleanup WebHID client on unmount
   useEffect(() => {
     return () => {
-      if (client) {
-        client.close().catch(() => {});
-      }
+      if (unsubDisconnectRef.current) unsubDisconnectRef.current();
+      if (client) client.close().catch(() => {});
     };
   }, [client]);
 
-  // Real 0x15 live Hall-effect travel polling loop (~30 Hz when connected & idle)
+  // Fast 0x15 + 0x1E live state polling loop (single 1024B packet!)
   useEffect(() => {
     if (!client) {
-      liveHardwareDepthRef.current = null;
+      liveHardwareRef.current = null;
       return;
     }
 
@@ -128,13 +138,13 @@ export function App() {
     const poll = async () => {
       if (cancelled) return;
       if (!busyIoRef.current) {
-        const d = await client.pollAnalogTravel();
-        if (d && !cancelled) {
-          liveHardwareDepthRef.current = d;
+        const st = await client.pollLiveState();
+        if (st && !cancelled) {
+          liveHardwareRef.current = st;
         }
       }
       if (!cancelled) {
-        timer = window.setTimeout(poll, liveStreaming ? 85 : 32);
+        timer = window.setTimeout(poll, liveStreaming ? 75 : 32);
       }
     };
 
@@ -145,20 +155,19 @@ export function App() {
     };
   }, [client, liveStreaming]);
 
-  // Screen hold / live streaming loop over 0x3E + 0x25 BGR565:
-  // - liveStreaming: ~11 FPS (90 ms) for smooth animations (Bongo Cat, Stats HUD, Pulse Wave)
-  // - screenHold:    keepalive every 450 ms to defeat O3C's ~1-second hardware streaming watchdog!
+  // Screen hold / live streaming loop over 0x3E + 0x25 (RGB565 or BGR565)
   useEffect(() => {
     if (!client || (!liveStreaming && !screenHold)) return;
 
     let cancelled = false;
     let timer = 0;
+    const order = activeProfile.screen.colorOrder || 'rgb565';
 
     const pushLoop = async () => {
       if (cancelled) return;
       if (!busyIoRef.current && screenCanvasRef.current) {
         try {
-          await client.flashScreenFrame(screenCanvasRef.current, undefined, true);
+          await client.flashScreenFrame(screenCanvasRef.current, order, undefined, true);
         } catch {
           setLiveStreaming(false);
           setScreenHold(false);
@@ -175,9 +184,9 @@ export function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [client, liveStreaming, screenHold]);
+  }, [client, liveStreaming, screenHold, activeProfile.screen.colorOrder]);
 
-  // Real live RGB push when editing RGB settings while connected (debounced 140ms)
+  // Live RGB push while connected (debounced 140ms)
   const rgbInitializedRef = useRef(false);
   useEffect(() => {
     if (!client) {
@@ -213,6 +222,10 @@ export function App() {
     setPacketLog((prev) => [entry, ...prev].slice(0, 40));
   }, []);
 
+  const markDirty = useCallback((section: DirtySection) => {
+    setDirtySections((prev) => (prev.includes(section) ? prev : [...prev, section]));
+  }, []);
+
   const updateActiveProfile = useCallback(
     (updater: (p: Profile) => Profile) => {
       setProfiles((prev) =>
@@ -222,26 +235,34 @@ export function App() {
     [activeProfile.id]
   );
 
+  // Multi-select toggle: always keeps at least 1 key selected
+  const handleToggleKey = useCallback((id: KeyId) => {
+    setSelectedKeys((prev) => {
+      if (prev.includes(id)) {
+        if (prev.length === 1) return prev;
+        return prev.filter((k) => k !== id);
+      }
+      return [...prev, id].sort();
+    });
+  }, []);
+
+  const handleSelectAllKeys = useCallback(() => {
+    setSelectedKeys(['K1', 'K2', 'K3']);
+  }, []);
+
   const handleUpdateKeyConfig = useCallback(
-    (scope: KeyId | 'ALL', patch: Partial<KeyConfig>) => {
+    (targets: KeyId[], patch: Partial<KeyConfig>) => {
       updateActiveProfile((p) => {
-        if (scope === 'ALL') {
-          return {
-            ...p,
-            keys: {
-              K1: { ...p.keys.K1, ...patch },
-              K2: { ...p.keys.K2, ...patch },
-              K3: { ...p.keys.K3, ...patch },
-            },
-          };
-        }
-        return {
-          ...p,
-          keys: { ...p.keys, [scope]: { ...p.keys[scope], ...patch } },
-        };
+        const nextKeys = { ...p.keys };
+        targets.forEach((id) => {
+          nextKeys[id] = { ...nextKeys[id], ...patch };
+        });
+        return { ...p, keys: nextKeys };
       });
+      const isKeybindChange = 'binding' in patch || 'label' in patch;
+      markDirty(isKeybindChange ? 'Keybinds' : 'Keys');
     },
-    [updateActiveProfile]
+    [updateActiveProfile, markDirty]
   );
 
   const handleApplyKeyToAll = useCallback(
@@ -256,10 +277,10 @@ export function App() {
         deadzoneTopMm: src.deadzoneTopMm,
         deadzoneBottomMm: src.deadzoneBottomMm,
       };
-      handleUpdateKeyConfig('ALL', shared);
-      setSelectedKey('ALL');
+      handleUpdateKeyConfig(['K1', 'K2', 'K3'], shared);
+      setSelectedKeys(['K1', 'K2', 'K3']);
       showToast(
-        `Applied ${source} (${src.actuationMm.toFixed(2)}mm · RT ${src.rtEnabled ? `${src.rtPressMm.toFixed(2)}/${src.rtReleaseMm.toFixed(2)}` : 'OFF'}) to all keys — click Save to O3C`
+        `Applied ${source} (${src.actuationMm.toFixed(2)}mm · RT ${src.rtEnabled ? `${src.rtPressMm.toFixed(2)}/${src.rtReleaseMm.toFixed(2)}` : 'OFF'}) to all keys`
       );
     },
     [activeProfile.keys, handleUpdateKeyConfig, showToast]
@@ -268,32 +289,55 @@ export function App() {
   const handleUpdatePollingRate = useCallback(
     (pollingRate: PollingRate) => {
       updateActiveProfile((p) => ({ ...p, pollingRate }));
+      markDirty('Keys');
     },
-    [updateActiveProfile]
+    [updateActiveProfile, markDirty]
   );
 
   const handleUpdateScreen = useCallback(
     (patch: Partial<ScreenConfig>) => {
       updateActiveProfile((p) => ({ ...p, screen: { ...p.screen, ...patch } }));
+      markDirty('Display');
     },
-    [updateActiveProfile]
+    [updateActiveProfile, markDirty]
   );
 
   const handleUpdateKnob = useCallback(
     (patch: Partial<KnobConfig>) => {
       updateActiveProfile((p) => ({ ...p, knob: { ...p.knob, ...patch } }));
+      markDirty('Keybinds');
     },
-    [updateActiveProfile]
+    [updateActiveProfile, markDirty]
   );
 
   const handleUpdateRgb = useCallback(
     (patch: Partial<RgbConfig>) => {
       updateActiveProfile((p) => ({ ...p, rgb: { ...p.rgb, ...patch } }));
+      markDirty('RGB');
     },
-    [updateActiveProfile]
+    [updateActiveProfile, markDirty]
   );
 
+  const clearDisconnectedState = useCallback(() => {
+    setLiveStreaming(false);
+    setScreenHold(false);
+    setClient(null);
+    setDeviceName(null);
+    setFirmwareHex(null);
+    setHasRestOffset(false);
+    setTareEnabled(false);
+    setDirtySections([]);
+    savedProfileRef.current = null;
+    liveHardwareRef.current = null;
+    if (unsubDisconnectRef.current) {
+      unsubDisconnectRef.current();
+      unsubDisconnectRef.current = null;
+    }
+  }, []);
+
   const handleConnect = async () => {
+    setConnecting(true);
+    setConnectError(null);
     try {
       const dev = await connectSayoDevice();
       setUdevHintVisible(false);
@@ -301,80 +345,81 @@ export function App() {
       const newClient = new SayoClient(dev, appendLog);
       const hs = await newClient.handshake();
 
+      // Watch for physical USB unplug
+      unsubDisconnectRef.current = subscribeHidDisconnect(dev, () => {
+        newClient.close().catch(() => {});
+        clearDisconnectedState();
+        showToast('SayoDevice O3C disconnected');
+      });
+
+      const restMap: Record<KeyId, number> = { K1: 0, K2: 0, K3: 0 };
+      let offsetFound = false;
+      let loadedProfile: Profile = activeProfile;
+
+      setProfiles((prev) =>
+        prev.map((p) => {
+          if (p.id !== activeProfile.id) return p;
+          const nextKeys = { ...p.keys };
+          (['K1', 'K2', 'K3'] as KeyId[]).forEach((id) => {
+            const rec = hs.analogKeys[id];
+            const bnd = hs.bindings[id];
+            if (rec) {
+              const restMm = rec.rawUm / 1000;
+              restMap[id] = restMm;
+              if (restMm > 0.3) offsetFound = true;
+              nextKeys[id] = {
+                ...nextKeys[id],
+                actuationMm: Math.max(0.1, Math.min(4.0, rec.triggerLevelUm / 1000)),
+                rtEnabled: rec.rtMode > 0,
+                continuousRt: rec.rtMode >= 2,
+                rtPressMm: Math.max(0.05, Math.min(2.0, rec.rapidTriggerLevelUm / 1000)),
+                rtReleaseMm: Math.max(0.05, Math.min(2.0, rec.rapidReleaseLevelUm / 1000)),
+              };
+            }
+            if (bnd) {
+              nextKeys[id] = { ...nextKeys[id], binding: bnd.binding, label: bnd.label };
+            }
+          });
+          loadedProfile = { ...p, keys: nextKeys };
+          return loadedProfile;
+        })
+      );
+
+      savedProfileRef.current = JSON.parse(JSON.stringify(loadedProfile)) as Profile;
+      setDirtySections([]);
+      setTareOffsets(restMap);
+      setHasRestOffset(offsetFound);
+      setTareEnabled(offsetFound); // auto-tare visually when a key rests > 0.30 mm
+      liveHardwareRef.current = { depthMm: restMap, keyMask: 0 };
+
       setClient(newClient);
       setDeviceName(hs.info.name);
       setFirmwareHex(hs.info.firmwareHex);
-
-      // Sync REAL hardware settings & bindings into active profile!
-      const restMap: Record<KeyId, number> = { K1: 0, K2: 0, K3: 0 };
-      let offsetFound = false;
-
-      updateActiveProfile((p) => {
-        const nextKeys = { ...p.keys };
-        (['K1', 'K2', 'K3'] as KeyId[]).forEach((id) => {
-          const rec = hs.analogKeys[id];
-          const bnd = hs.bindings[id];
-          if (rec) {
-            const restMm = rec.rawUm / 1000;
-            restMap[id] = restMm;
-            if (restMm > 0.25) offsetFound = true;
-            nextKeys[id] = {
-              ...nextKeys[id],
-              actuationMm: Math.max(0.1, Math.min(4.0, rec.triggerLevelUm / 1000)),
-              rtEnabled: rec.rtMode > 0,
-              continuousRt: rec.rtMode >= 2,
-              rtPressMm: Math.max(0.05, Math.min(2.0, rec.rapidTriggerLevelUm / 1000)),
-              rtReleaseMm: Math.max(0.05, Math.min(2.0, rec.rapidReleaseLevelUm / 1000)),
-            };
-          }
-          if (bnd) {
-            nextKeys[id] = { ...nextKeys[id], binding: bnd.binding, label: bnd.label };
-          }
-        });
-        return { ...p, keys: nextKeys };
-      });
-
-      setTareOffsets(restMap);
-      setHasRestOffset(offsetFound);
-      liveHardwareDepthRef.current = restMap;
-
-      showToast(
-        offsetFound
-          ? `Connected: ${hs.info.name} (FW ${hs.info.firmwareHex}) — rest offset detected, toggle Tare if needed`
-          : `Connected: ${hs.info.name} (FW ${hs.info.firmwareHex})`
-      );
+      showToast(`Connected: ${hs.info.name} (FW ${hs.info.firmwareHex})`);
     } catch (err) {
       const raw = err instanceof Error ? err.message : 'Failed to connect via WebHID';
       const isUdev = raw.startsWith('UDEV_PERMISSION:') || /failed to open/i.test(raw);
       const cleanMsg = raw.replace(/^UDEV_PERMISSION:/, '');
-      if (isUdev) {
-        setUdevHintVisible(true);
-      }
+      if (isUdev) setUdevHintVisible(true);
+      setConnectError(cleanMsg);
       appendLog(makePacketLog('INFO', null, cleanMsg));
-      showToast(cleanMsg);
+    } finally {
+      setConnecting(false);
     }
   };
 
   const handleDisconnect = async () => {
-    setLiveStreaming(false);
-    setScreenHold(false);
     if (client) {
       await client.close().catch(() => {});
-      setClient(null);
     }
-    setDeviceName(null);
-    setFirmwareHex(null);
-    setHasRestOffset(false);
-    setTareEnabled(false);
-    liveHardwareDepthRef.current = null;
-    appendLog(makePacketLog('INFO', null, 'Device disconnected (Demo Mode active)'));
-    showToast('Disconnected — Demo Mode active');
+    clearDisconnectedState();
+    appendLog(makePacketLog('INFO', null, 'Device disconnected'));
+    showToast('SayoDevice O3C disconnected');
   };
 
   const handleToggleTare = () => {
-    if (!tareEnabled && liveHardwareDepthRef.current) {
-      // Snapshot current live resting depths as visual zero
-      setTareOffsets({ ...liveHardwareDepthRef.current });
+    if (!tareEnabled && liveHardwareRef.current) {
+      setTareOffsets({ ...liveHardwareRef.current.depthMm });
       setTareEnabled(true);
       showToast('Visual tare enabled (current rest = 0.00 mm)');
     } else {
@@ -384,16 +429,14 @@ export function App() {
   };
 
   const handleSaveProfile = async () => {
+    if (!client) return;
     setSaving(true);
     busyIoRef.current = true;
     try {
-      if (client) {
-        await client.saveProfile(activeProfile);
-        showToast(`Saved "${activeProfile.name}" to O3C flash!`);
-      } else {
-        await simulateSaveProfile(activeProfile, appendLog);
-        showToast(`Profile "${activeProfile.name}" synced (Demo)`);
-      }
+      await client.saveProfile(activeProfile);
+      savedProfileRef.current = JSON.parse(JSON.stringify(activeProfile)) as Profile;
+      setDirtySections([]);
+      showToast(`All changes saved to O3C flash!`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Save failed';
       appendLog(makePacketLog('INFO', null, `Save error: ${msg}`));
@@ -404,23 +447,25 @@ export function App() {
     }
   };
 
+  const handleDiscardChanges = () => {
+    if (!savedProfileRef.current) return;
+    const restored = JSON.parse(JSON.stringify(savedProfileRef.current)) as Profile;
+    updateActiveProfile(() => restored);
+    setDirtySections([]);
+    showToast('Unsaved changes discarded');
+  };
+
   const handleSaveRgb = async () => {
+    if (!client) return;
     setSaving(true);
     busyIoRef.current = true;
     try {
-      if (client) {
-        await client.applyRgb(activeProfile.rgb, true);
-        showToast('RGB saved to O3C flash!');
-      } else {
-        appendLog(
-          makePacketLog(
-            'TX',
-            null,
-            `RGB ${activeProfile.rgb.mode.toUpperCase()} ${activeProfile.rgb.color} @ ${activeProfile.rgb.brightness}% (Demo)`
-          )
-        );
-        showToast('RGB updated (Demo — connect USB to save to O3C)');
+      await client.applyRgb(activeProfile.rgb, true);
+      if (savedProfileRef.current) {
+        savedProfileRef.current = { ...savedProfileRef.current, rgb: { ...activeProfile.rgb } };
       }
+      setDirtySections((prev) => prev.filter((s) => s !== 'RGB'));
+      showToast('RGB saved to O3C flash!');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'RGB save failed';
       appendLog(makePacketLog('INFO', null, `RGB save error: ${msg}`));
@@ -432,18 +477,14 @@ export function App() {
   };
 
   const handleFlashScreen = async () => {
-    if (!screenCanvasRef.current) return;
+    if (!client || !screenCanvasRef.current) return;
     setFlashProgress(5);
     busyIoRef.current = true;
+    const order = activeProfile.screen.colorOrder || 'rgb565';
     try {
-      if (client) {
-        await client.flashScreenFrame(screenCanvasRef.current, (pct) => setFlashProgress(pct));
-        setScreenHold(true);
-        showToast('Holding 160×80 frame on your O3C (auto-refresh defeats 1s timeout)');
-      } else {
-        await simulateFlashScreen((pct) => setFlashProgress(pct), appendLog);
-        showToast('160×80 flash simulated (connect via USB to write real O3C)');
-      }
+      await client.flashScreenFrame(screenCanvasRef.current, order, (pct) => setFlashProgress(pct));
+      setScreenHold(true);
+      showToast(`Holding 160×80 frame (${order.toUpperCase()}) on your O3C`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Flash failed';
       appendLog(makePacketLog('INFO', null, `Flash error: ${msg}`));
@@ -462,7 +503,11 @@ export function App() {
     busyIoRef.current = true;
     try {
       await client.savePermanentScreen(activeProfile.screen);
-      showToast('Native layout saved permanently to O3C flash (stays even unplugged!)');
+      if (savedProfileRef.current) {
+        savedProfileRef.current = { ...savedProfileRef.current, screen: { ...activeProfile.screen } };
+      }
+      setDirtySections((prev) => prev.filter((s) => s !== 'Display'));
+      showToast('Native layout saved permanently to O3C flash!');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Permanent save failed';
       appendLog(makePacketLog('INFO', null, `Screen save error: ${msg}`));
@@ -513,7 +558,8 @@ export function App() {
       const parsed = JSON.parse(raw) as Profile;
       if (!parsed.keys?.K1 || !parsed.screen) throw new Error('Invalid format');
       updateActiveProfile(() => ({ ...parsed, id: activeProfile.id }));
-      showToast(`Profile "${parsed.name || activeProfile.name}" imported`);
+      setDirtySections(['Keys', 'Keybinds', 'RGB', 'Display']);
+      showToast(`Profile "${parsed.name || activeProfile.name}" imported — click Save to O3C`);
     } catch {
       showToast('Import failed: invalid JSON file');
     }
@@ -522,7 +568,8 @@ export function App() {
   const handleResetProfile = () => {
     const def = DEFAULT_PROFILES.find((d) => d.id === activeProfile.id) || DEFAULT_PROFILES[0];
     updateActiveProfile(() => ({ ...def }));
-    showToast(`Profile "${def.name}" reset`);
+    setDirtySections(['Keys', 'Keybinds', 'RGB', 'Display']);
+    showToast(`Profile "${def.name}" reset — click Save to O3C`);
   };
 
   const handleUploadCustomPhoto = (url: string) => {
@@ -541,17 +588,20 @@ export function App() {
     showToast('Studio photo restored');
   };
 
+  const isConnected = Boolean(client);
+
   return (
     <div className="min-h-screen flex flex-col">
       <Header
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+        minimal={!isConnected}
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         profiles={profiles}
         activeProfileId={activeProfile.id}
         onSelectProfile={setActiveProfileId}
-        connected={Boolean(client)}
+        connected={isConnected}
         deviceName={deviceName}
         firmwareHex={firmwareHex}
         pollingRate={activeProfile.pollingRate}
@@ -562,103 +612,131 @@ export function App() {
         udevHintVisible={udevHintVisible}
       />
 
-      <main className="mx-auto w-full max-w-[1440px] flex-1 px-5 pb-10 lg:px-7">
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.18fr_0.92fr] items-start">
-          {/* Left Hero Bento Card (Real Matte-Black O3C Photo + Live Travel Bars) */}
-          <DeviceStage
-            theme={theme}
-            profile={activeProfile}
-            telemetry={snapshot}
-            selectedKey={selectedKey}
-            onSelectKey={(k) => setSelectedKey(k)}
-            onNavigateTab={setActiveTab}
-            onPressKey={pressKey}
-            onReleaseKey={releaseKey}
-            onManualDepth={setManualDepth}
-            customPhotoUrl={customPhotoUrl}
-            onUploadCustomPhoto={handleUploadCustomPhoto}
-            onResetCustomPhoto={handleResetCustomPhoto}
-            onResetCounters={resetCounters}
-            screenCanvasRef={screenCanvasRef}
-            hardwareConnected={Boolean(client)}
-            tareEnabled={tareEnabled}
-            onToggleTare={handleToggleTare}
-            hasRestOffset={hasRestOffset}
-          />
+      {!isConnected ? (
+        <LandingScreen
+          theme={theme}
+          profile={activeProfile}
+          telemetry={snapshot}
+          connecting={connecting}
+          connectError={connectError}
+          udevHintVisible={udevHintVisible}
+          onConnect={handleConnect}
+          customPhotoUrl={customPhotoUrl}
+        />
+      ) : (
+        <main className="mx-auto w-full max-w-[1440px] flex-1 px-5 pb-24 lg:px-7">
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.18fr_0.92fr] items-start">
+            {/* Left Hero Bento Card (Real Matte-Black O3C Photo + Live Travel Bars) */}
+            <DeviceStage
+              theme={theme}
+              profile={activeProfile}
+              telemetry={snapshot}
+              selectedKeys={selectedKeys}
+              onToggleKey={handleToggleKey}
+              onNavigateTab={setActiveTab}
+              onPressKey={pressKey}
+              onReleaseKey={releaseKey}
+              onManualDepth={setManualDepth}
+              customPhotoUrl={customPhotoUrl}
+              onUploadCustomPhoto={handleUploadCustomPhoto}
+              onResetCustomPhoto={handleResetCustomPhoto}
+              onResetCounters={resetCounters}
+              screenCanvasRef={screenCanvasRef}
+              hardwareConnected={isConnected}
+              tareEnabled={tareEnabled}
+              onToggleTare={handleToggleTare}
+              hasRestOffset={hasRestOffset}
+            />
 
-          {/* Right Contextual Column */}
-          <div>
-            {activeTab === 'performance' && (
-              <PerformancePanel
-                profile={activeProfile}
-                telemetry={snapshot}
-                selectedKey={selectedKey}
-                onSelectKey={setSelectedKey}
-                onUpdateKeyConfig={handleUpdateKeyConfig}
-                onApplyKeyToAll={handleApplyKeyToAll}
-                onUpdatePollingRate={handleUpdatePollingRate}
-                onSelectScreenTemplate={(tpl) => handleUpdateScreen({ template: tpl })}
-                onFlashScreen={handleFlashScreen}
-                onSavePermanentScreen={handleSavePermanentScreen}
-                onRestoreNativeScreen={handleRestoreNativeScreen}
-                screenHold={screenHold}
-                liveStreaming={liveStreaming}
-                onToggleLiveStream={handleToggleLiveStream}
-                onSaveProfile={handleSaveProfile}
-                onOpenDisplayStudio={() => setActiveTab('display')}
-                flashProgress={flashProgress}
-                saving={saving}
-                connected={Boolean(client)}
-              />
-            )}
+            {/* Right Contextual Column */}
+            <div>
+              {activeTab === 'performance' && (
+                <PerformancePanel
+                  profile={activeProfile}
+                  telemetry={snapshot}
+                  selectedKeys={selectedKeys}
+                  onToggleKey={handleToggleKey}
+                  onSelectAllKeys={handleSelectAllKeys}
+                  onUpdateKeyConfig={handleUpdateKeyConfig}
+                  onApplyKeyToAll={handleApplyKeyToAll}
+                  onUpdatePollingRate={handleUpdatePollingRate}
+                  onSelectScreenTemplate={(tpl) => handleUpdateScreen({ template: tpl })}
+                  onUpdateScreen={handleUpdateScreen}
+                  onFlashScreen={handleFlashScreen}
+                  onSavePermanentScreen={handleSavePermanentScreen}
+                  onRestoreNativeScreen={handleRestoreNativeScreen}
+                  screenHold={screenHold}
+                  liveStreaming={liveStreaming}
+                  onToggleLiveStream={handleToggleLiveStream}
+                  onSaveProfile={handleSaveProfile}
+                  onOpenDisplayStudio={() => setActiveTab('display')}
+                  flashProgress={flashProgress}
+                  saving={saving}
+                  connected={isConnected}
+                />
+              )}
 
-            {activeTab === 'display' && (
-              <DisplayStudioPanel
-                profile={activeProfile}
-                telemetry={snapshot}
-                onUpdateScreen={handleUpdateScreen}
-                onFlashScreen={handleFlashScreen}
-                onSavePermanentScreen={handleSavePermanentScreen}
-                onRestoreNativeScreen={handleRestoreNativeScreen}
-                screenHold={screenHold}
-                liveStreaming={liveStreaming}
-                onToggleLiveStream={handleToggleLiveStream}
-                connected={Boolean(client)}
-                flashProgress={flashProgress}
-                screenCanvasRef={screenCanvasRef}
-              />
-            )}
+              {activeTab === 'display' && (
+                <DisplayStudioPanel
+                  profile={activeProfile}
+                  telemetry={snapshot}
+                  onUpdateScreen={handleUpdateScreen}
+                  onFlashScreen={handleFlashScreen}
+                  onSavePermanentScreen={handleSavePermanentScreen}
+                  onRestoreNativeScreen={handleRestoreNativeScreen}
+                  screenHold={screenHold}
+                  liveStreaming={liveStreaming}
+                  onToggleLiveStream={handleToggleLiveStream}
+                  connected={isConnected}
+                  flashProgress={flashProgress}
+                  screenCanvasRef={screenCanvasRef}
+                />
+              )}
 
-            {activeTab === 'keybinds' && (
-              <KeybindsPanel
-                profile={activeProfile}
-                onUpdateKey={(id, patch) => handleUpdateKeyConfig(id, patch)}
-                onUpdateKnob={handleUpdateKnob}
-                onRenameProfile={(name) => updateActiveProfile((p) => ({ ...p, name }))}
-                onResetProfile={handleResetProfile}
-                onExportJson={handleExportJson}
-                onImportJson={handleImportJson}
-              />
-            )}
+              {activeTab === 'keybinds' && (
+                <KeybindsPanel
+                  profile={activeProfile}
+                  onUpdateKey={(id, patch) => handleUpdateKeyConfig([id], patch)}
+                  onUpdateKnob={handleUpdateKnob}
+                  onRenameProfile={(name) => updateActiveProfile((p) => ({ ...p, name }))}
+                  onResetProfile={handleResetProfile}
+                  onExportJson={handleExportJson}
+                  onImportJson={handleImportJson}
+                />
+              )}
 
-            {activeTab === 'rgb' && (
-              <RgbPanel
-                profile={activeProfile}
-                onUpdateRgb={handleUpdateRgb}
-                onSaveRgb={handleSaveRgb}
-                connected={Boolean(client)}
-                saving={saving}
-              />
-            )}
+              {activeTab === 'rgb' && (
+                <RgbPanel
+                  profile={activeProfile}
+                  onUpdateRgb={handleUpdateRgb}
+                  onSaveRgb={handleSaveRgb}
+                  connected={isConnected}
+                  saving={saving}
+                />
+              )}
+            </div>
           </div>
-        </div>
-      </main>
+        </main>
+      )}
 
-      {/* Subtle toast feedback */}
+      {/* Persistent floating unsaved changes bar across ALL tabs */}
+      {isConnected && (
+        <UnsavedChangesBar
+          dirtySections={dirtySections}
+          connected={isConnected}
+          saving={saving}
+          onSave={handleSaveProfile}
+          onDiscard={handleDiscardChanges}
+        />
+      )}
+
+      {/* Toast feedback (positioned cleanly above floating save bar when visible) */}
       {toast && (
         <div
           role="status"
-          className="fixed bottom-5 right-5 z-50 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] px-4 py-2.5 font-mono text-[12px] text-[var(--text-primary)] shadow-2xl"
+          className={`fixed right-5 z-50 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] px-4 py-2.5 font-mono text-[12px] text-[var(--text-primary)] shadow-2xl transition-all ${
+            isConnected && dirtySections.length > 0 ? 'bottom-24' : 'bottom-5'
+          }`}
         >
           <span className="mr-2 inline-block h-2 w-2 rounded-full bg-[var(--accent)]" />
           {toast}

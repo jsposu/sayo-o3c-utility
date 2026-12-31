@@ -7,8 +7,8 @@ interface DeviceStageProps {
   theme: ThemeMode;
   profile: Profile;
   telemetry: TelemetrySnapshot;
-  selectedKey: KeyId | 'ALL';
-  onSelectKey: (k: KeyId) => void;
+  selectedKeys: KeyId[];
+  onToggleKey: (k: KeyId) => void;
   onNavigateTab: (tab: TabId) => void;
   onPressKey: (k: KeyId) => void;
   onReleaseKey: (k: KeyId) => void;
@@ -42,8 +42,8 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
   theme,
   profile,
   telemetry,
-  selectedKey,
-  onSelectKey,
+  selectedKeys,
+  onToggleKey,
   onNavigateTab,
   onPressKey,
   onReleaseKey,
@@ -178,71 +178,28 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
               }`}
             />
 
-            {/* Technical callout lines + clickable labels anchored directly to photo % coordinates */}
+            {/* Technical callout lines for K1, K2, K3 ONLY (Knob & Display labels removed as requested) */}
             {!isCustomPhoto && (
               <svg
                 className="pointer-events-none absolute inset-0 z-20 hidden overflow-visible sm:block"
                 viewBox="0 0 100 106"
               >
-                {/* Knob leader (top-left outside chassis) */}
-                <polyline
-                  points="-8,26 6,26 19,46"
-                  fill="none"
-                  stroke="var(--callout-line)"
-                  strokeWidth="0.42"
-                  strokeOpacity="0.82"
-                />
-                <circle cx="19" cy="46" r="1.0" fill="var(--callout-line)" />
-                <text
-                  x="-11"
-                  y="27.5"
-                  textAnchor="end"
-                  onClick={() => onNavigateTab('keybinds')}
-                  className="pointer-events-auto cursor-pointer font-mono transition-colors hover:fill-[var(--accent)]"
-                  fill="var(--text-primary)"
-                  fontSize="4.1"
-                  fontWeight="500"
-                >
-                  Knob
-                </text>
-
-                {/* Display leader (orange accent, top-right corner of bezel so text isn't covered) */}
-                <polyline
-                  points="103,26 93,26 78.5,44.5"
-                  fill="none"
-                  stroke="var(--accent)"
-                  strokeWidth="0.46"
-                />
-                <circle cx="78.5" cy="44.5" r="1.05" fill="var(--accent)" />
-                <text
-                  x="106"
-                  y="27.5"
-                  textAnchor="start"
-                  onClick={() => onNavigateTab('display')}
-                  className="pointer-events-auto cursor-pointer font-mono transition-colors hover:fill-[var(--accent)]"
-                  fill="var(--text-primary)"
-                  fontSize="4.0"
-                  fontWeight="500"
-                >
-                  IPS 160×80
-                </text>
-
                 {/* K1 leader (cleanly down-left outside chassis) */}
                 <polyline
                   points="-6,108 6,108 21.5,84"
                   fill="none"
-                  stroke="var(--callout-line)"
-                  strokeWidth="0.42"
-                  strokeOpacity="0.82"
+                  stroke={selectedKeys.includes('K1') ? 'var(--accent)' : 'var(--callout-line)'}
+                  strokeWidth="0.45"
+                  strokeOpacity={selectedKeys.includes('K1') ? '1' : '0.78'}
                 />
-                <circle cx="21.5" cy="84" r="1.0" fill="var(--callout-line)" />
+                <circle cx="21.5" cy="84" r="1.05" fill={selectedKeys.includes('K1') ? 'var(--accent)' : 'var(--callout-line)'} />
                 <text
                   x="-9"
                   y="109.5"
                   textAnchor="end"
-                  onClick={() => onSelectKey('K1')}
+                  onClick={() => onToggleKey('K1')}
                   className="pointer-events-auto cursor-pointer font-mono transition-colors hover:fill-[var(--accent)]"
-                  fill={selectedKey === 'K1' ? 'var(--accent)' : 'var(--text-primary)'}
+                  fill={selectedKeys.includes('K1') ? 'var(--accent)' : 'var(--text-primary)'}
                   fontSize="4.4"
                   fontWeight="600"
                 >
@@ -255,18 +212,18 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
                   y1="84"
                   x2="50"
                   y2="112"
-                  stroke="var(--callout-line)"
-                  strokeWidth="0.42"
-                  strokeOpacity="0.82"
+                  stroke={selectedKeys.includes('K2') ? 'var(--accent)' : 'var(--callout-line)'}
+                  strokeWidth="0.45"
+                  strokeOpacity={selectedKeys.includes('K2') ? '1' : '0.78'}
                 />
-                <circle cx="50" cy="84" r="1.0" fill="var(--callout-line)" />
+                <circle cx="50" cy="84" r="1.05" fill={selectedKeys.includes('K2') ? 'var(--accent)' : 'var(--callout-line)'} />
                 <text
                   x="50"
                   y="119"
                   textAnchor="middle"
-                  onClick={() => onSelectKey('K2')}
+                  onClick={() => onToggleKey('K2')}
                   className="pointer-events-auto cursor-pointer font-mono transition-colors hover:fill-[var(--accent)]"
-                  fill={selectedKey === 'K2' ? 'var(--accent)' : 'var(--text-primary)'}
+                  fill={selectedKeys.includes('K2') ? 'var(--accent)' : 'var(--text-primary)'}
                   fontSize="4.4"
                   fontWeight="600"
                 >
@@ -277,18 +234,18 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
                 <polyline
                   points="106,108 94,108 78.5,84"
                   fill="none"
-                  stroke="var(--callout-line)"
-                  strokeWidth="0.42"
-                  strokeOpacity="0.82"
+                  stroke={selectedKeys.includes('K3') ? 'var(--accent)' : 'var(--callout-line)'}
+                  strokeWidth="0.45"
+                  strokeOpacity={selectedKeys.includes('K3') ? '1' : '0.78'}
                 />
-                <circle cx="78.5" cy="84" r="1.0" fill="var(--callout-line)" />
+                <circle cx="78.5" cy="84" r="1.05" fill={selectedKeys.includes('K3') ? 'var(--accent)' : 'var(--callout-line)'} />
                 <text
                   x="109"
                   y="109.5"
                   textAnchor="start"
-                  onClick={() => onSelectKey('K3')}
+                  onClick={() => onToggleKey('K3')}
                   className="pointer-events-auto cursor-pointer font-mono transition-colors hover:fill-[var(--accent)]"
-                  fill={selectedKey === 'K3' ? 'var(--accent)' : 'var(--text-primary)'}
+                  fill={selectedKeys.includes('K3') ? 'var(--accent)' : 'var(--text-primary)'}
                   fontSize="4.4"
                   fontWeight="600"
                 >
@@ -362,17 +319,17 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
               KEY_IDS.map((id) => {
                 const box = PHOTO_BOUNDS.keys[id];
                 const t = telemetry.keys[id];
-                const selected = selectedKey === id;
+                const selected = selectedKeys.includes(id);
                 const scale = t.pressed ? 0.96 : 1;
                 return (
                   <button
                     key={id}
                     type="button"
-                    onClick={() => onSelectKey(id)}
+                    onClick={() => onToggleKey(id)}
                     onPointerDown={() => onPressKey(id)}
                     onPointerUp={() => onReleaseKey(id)}
                     onPointerLeave={() => onReleaseKey(id)}
-                    title={`${id} (${profile.keys[id].binding}) — Hold to test press`}
+                    title={`${id} (${profile.keys[id].binding}) — Click to toggle selection, hold to test press`}
                     className={`absolute z-[6] rounded-[8px] transition-all duration-75 focus:outline-none ${
                       selected
                         ? 'ring-2 ring-[var(--accent)]/85'
@@ -429,7 +386,7 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
               const cfg = profile.keys[id];
               const fillPct = Math.max(0, Math.min(100, (t.depthMm / 4.0) * 100));
               const actPct = Math.max(0, Math.min(100, (cfg.actuationMm / 4.0) * 100));
-              const isSelected = selectedKey === id || selectedKey === 'ALL';
+              const isSelected = selectedKeys.includes(id);
 
               return (
                 <div key={id} className="relative z-10 flex flex-col items-center">
@@ -441,7 +398,7 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
                     aria-valuemax={4}
                     aria-valuenow={Number(t.depthMm.toFixed(2))}
                     tabIndex={0}
-                    onClick={() => onSelectKey(id)}
+                    onClick={() => onToggleKey(id)}
                     onPointerDown={(e) => {
                       e.currentTarget.setPointerCapture(e.pointerId);
                       setDraggingBar(id);
@@ -459,8 +416,8 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
                     className={`relative h-[126px] w-full max-w-[96px] cursor-ns-resize overflow-hidden rounded-lg border transition-colors ${
                       t.pressed
                         ? 'border-[var(--accent)]'
-                        : isSelected && selectedKey !== 'ALL'
-                          ? 'border-[var(--border-strong)]'
+                        : isSelected && selectedKeys.length < 3
+                          ? 'border-[var(--accent)]/60'
                           : 'border-[var(--border)]'
                     }`}
                     style={{ backgroundColor: 'var(--bar-track)' }}
@@ -485,10 +442,10 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
                   {/* Label + live mm readout */}
                   <button
                     type="button"
-                    onClick={() => onSelectKey(id)}
+                    onClick={() => onToggleKey(id)}
                     className="mt-2.5 flex items-baseline gap-2 font-mono text-[12px] transition-colors"
                   >
-                    <span className={`font-semibold ${selectedKey === id ? 'text-[var(--accent)]' : 'text-[var(--text-primary)]'}`}>
+                    <span className={`font-semibold ${selectedKeys.includes(id) ? 'text-[var(--accent)]' : 'text-[var(--text-primary)]'}`}>
                       {id}
                     </span>
                     <span className={t.depthMm > 0.01 ? 'font-semibold text-[var(--accent)]' : 'text-[var(--text-muted)]'}>

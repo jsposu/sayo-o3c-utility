@@ -169,7 +169,7 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
           <span className="mb-1.5 block font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
             IPS Accent Color
           </span>
-          <div className="flex items-center gap-2 pt-1">
+          <div className="flex flex-wrap items-center gap-2 pt-1">
             {ACCENT_SWATCHES.map((sw) => (
               <button
                 key={sw.hex}
@@ -182,7 +182,46 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
                 style={{ backgroundColor: sw.hex }}
               />
             ))}
+            <label className="flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-card-subtle)] px-2 py-1 font-mono text-[10.5px] cursor-pointer">
+              <input
+                type="color"
+                aria-label="Custom IPS accent color"
+                value={screen.accentColor}
+                onChange={(e) => onUpdateScreen({ accentColor: e.target.value })}
+                className="h-5 w-5 cursor-pointer rounded border-0 bg-transparent p-0"
+              />
+              <span className="uppercase">{screen.accentColor}</span>
+            </label>
           </div>
+        </div>
+      </div>
+
+      {/* Panel pixel color order toggle (fixes orange appearing blue on some panels) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg-card-subtle)] px-3.5 py-2.5">
+        <div>
+          <span className="font-mono text-[11px] font-semibold text-[var(--text-primary)]">
+            Display Color Order
+          </span>
+          <span className="ml-2 text-[11px] text-[var(--text-muted)]">
+            Switch if orange &amp; blue look swapped on your O3C
+          </span>
+        </div>
+        <div className="flex items-center rounded-md border border-[var(--border)] bg-[var(--bg-card)] p-0.5 font-mono text-[10.5px]">
+          {(['rgb565', 'bgr565'] as const).map((ord) => {
+            const active = (screen.colorOrder || 'rgb565') === ord;
+            return (
+              <button
+                key={ord}
+                type="button"
+                onClick={() => onUpdateScreen({ colorOrder: ord })}
+                className={`rounded px-2.5 py-1 uppercase font-medium transition-colors ${
+                  active ? 'bg-[var(--accent)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {ord}
+              </button>
+            );
+          })}
         </div>
       </div>
 
