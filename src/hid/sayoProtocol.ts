@@ -660,9 +660,11 @@ function rgb565DistSq(a: number, b: number): number {
 }
 
 /**
- * Encodes 1 or more 160x80 LE16 565 frames into SayoDevice `type = 6` Palette+RLE
- * DISPLAY_DATA format (verified from sayodevice_protocol.xlsx Sheet 7).
- * Falls back to `type = 2` uncompressed when a single frame is smaller uncompressed.
+ * Encodes 1 or more 160x80 LE16 565 frames for SayoDevice DISPLAY_DATA:
+ * - Single-frame images (`frames.length === 1`) ALWAYS use uncompressed `type = 2`
+ *   (avoids O3C hanging on "loading" with single-frame `type = 6`).
+ * - Multi-frame animations (`frames.length > 1`) use `type = 6` Palette+RLE
+ *   (verified from sayodevice_protocol.xlsx Sheet 7).
  */
 export function encodeSayoCompressedAsset(
   frames: Uint8Array[],
@@ -670,6 +672,18 @@ export function encodeSayoCompressedAsset(
 ): Uint8Array {
   const pixelCount = SS_W * SS_H;
   if (frames.length === 0) return new Uint8Array(12);
+
+  if (frames.length === 1) {
+    const raw = new Uint8Array(12 + frames[0].length);
+    raw[0] = 2; // uncompressed RGB565
+    raw[1] = 1;
+    writeU16LE(raw, 2, 0);
+    writeU16LE(raw, 4, SS_W);
+    writeU16LE(raw, 6, SS_H);
+    writeU32LE(raw, 8, frames[0].length);
+    raw.set(frames[0], 12);
+    return raw;
+  }
 
   // 1. Histogram across all frames to build shared palette (max 250 entries <= 0xFC)
   const counts = new Map<number, number>();
@@ -729,9 +743,7 @@ export function encodeSayoCompressedAsset(
       i += run;
     }
 
-    if (frames.length === 1) {
-      stream.push(0xff, 0x00); // end static compressed image
-    } else if (f < frames.length - 1) {
+    if (f < frames.length - 1) {
       stream.push(0xff, 0x02, clampedDelay & 0xff, (clampedDelay >> 8) & 0xff);
     } else {
       stream.push(0xff, 0x03, clampedDelay & 0xff, (clampedDelay >> 8) & 0xff);
@@ -739,19 +751,6 @@ export function encodeSayoCompressedAsset(
   }
 
   const paddedLen = (stream.length + 3) & ~3;
-
-  // For single-frame images, use uncompressed type=2 if RLE isn't smaller
-  if (frames.length === 1 && 12 + paddedLen >= 12 + frames[0].length) {
-    const raw = new Uint8Array(12 + frames[0].length);
-    raw[0] = 2; // uncompressed RGB565
-    raw[1] = 1;
-    writeU16LE(raw, 2, 0);
-    writeU16LE(raw, 4, SS_W);
-    writeU16LE(raw, 6, SS_H);
-    writeU32LE(raw, 8, frames[0].length);
-    raw.set(frames[0], 12);
-    return raw;
-  }
 
   const out = new Uint8Array(12 + paddedLen);
   out[0] = 6; // compressed palette+RLE
