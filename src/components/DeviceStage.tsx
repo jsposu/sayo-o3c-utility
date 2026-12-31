@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Camera, RotateCcw } from 'lucide-react';
-import type { KeyId, Profile, TabId, TelemetrySnapshot, ThemeMode } from '../types';
+import type { KeyId, Profile, ScreensaverId, TabId, TelemetrySnapshot, ThemeMode } from '../types';
 import { ScreenCanvas } from './ScreenCanvas';
 
 interface DeviceStageProps {
@@ -18,6 +18,7 @@ interface DeviceStageProps {
   onResetCustomPhoto: () => void;
   onResetCounters: () => void;
   screenCanvasRef: React.MutableRefObject<HTMLCanvasElement | null>;
+  previewScreensaver?: ScreensaverId | null;
   tareEnabled: boolean;
   onToggleTare: () => void;
   hasRestOffset: boolean;
@@ -52,6 +53,7 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
   onResetCustomPhoto,
   onResetCounters,
   screenCanvasRef,
+  previewScreensaver = null,
   tareEnabled,
   onToggleTare,
   hasRestOffset,
@@ -289,6 +291,7 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
                 <ScreenCanvas
                   profile={profile}
                   telemetry={telemetry}
+                  previewScreensaver={previewScreensaver}
                   canvasRef={screenCanvasRef}
                   className="h-full w-full"
                 />
@@ -351,7 +354,12 @@ export const DeviceStage: React.FC<DeviceStageProps> = ({
             {/* Hidden screen canvas ref mount if user replaced photo */}
             {isCustomPhoto && (
               <div className="hidden">
-                <ScreenCanvas profile={profile} telemetry={telemetry} canvasRef={screenCanvasRef} />
+                <ScreenCanvas
+                  profile={profile}
+                  telemetry={telemetry}
+                  previewScreensaver={previewScreensaver}
+                  canvasRef={screenCanvasRef}
+                />
               </div>
             )}
           </div>

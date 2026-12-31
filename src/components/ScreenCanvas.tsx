@@ -1,12 +1,14 @@
 import React, { useEffect, useRef } from 'react';
-import type { Profile, TelemetrySnapshot } from '../types';
+import type { Profile, ScreensaverId, TelemetrySnapshot } from '../types';
 import { renderScreenFrame, SCREEN_H, SCREEN_W } from '../utils/screenRenderer';
+import { renderScreensaverFrame } from '../utils/screensaverRenderer';
 
 interface ScreenCanvasProps {
   profile: Profile;
   telemetry: TelemetrySnapshot;
   className?: string;
   showGrid?: boolean;
+  previewScreensaver?: ScreensaverId | null;
   canvasRef?: React.MutableRefObject<HTMLCanvasElement | null>;
 }
 
@@ -15,15 +17,18 @@ export const ScreenCanvas: React.FC<ScreenCanvasProps> = ({
   telemetry,
   className = '',
   showGrid = false,
+  previewScreensaver = null,
   canvasRef,
 }) => {
   const internalRef = useRef<HTMLCanvasElement | null>(null);
   const profileRef = useRef(profile);
   const telemetryRef = useRef(telemetry);
+  const screensaverRef = useRef<ScreensaverId | null>(previewScreensaver);
   const imgRef = useRef<HTMLImageElement | null>(null);
 
   profileRef.current = profile;
   telemetryRef.current = telemetry;
+  screensaverRef.current = previewScreensaver;
 
   useEffect(() => {
     const url = profile.screen.customImageDataUrl;
@@ -43,7 +48,13 @@ export const ScreenCanvas: React.FC<ScreenCanvasProps> = ({
       if (canvas) {
         const ctx = canvas.getContext('2d');
         if (ctx) {
-          renderScreenFrame(ctx, profileRef.current, telemetryRef.current, now, imgRef.current);
+          const ss = screensaverRef.current;
+          if (ss) {
+            const phase = (now % 2400) / 2400;
+            renderScreensaverFrame(ctx, ss, phase, profileRef.current.screen.accentColor);
+          } else {
+            renderScreenFrame(ctx, profileRef.current, telemetryRef.current, now, imgRef.current);
+          }
         }
       }
       rafId = requestAnimationFrame(loop);

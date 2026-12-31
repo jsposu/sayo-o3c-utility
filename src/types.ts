@@ -4,7 +4,14 @@ export type TabId = 'performance' | 'display' | 'keybinds' | 'rgb';
 
 export type KeyId = 'K1' | 'K2' | 'K3';
 
-export type PollingRate = 1000 | 4000 | 8000;
+export type PollingRate = 1000 | 2000 | 4000 | 8000;
+
+export type ScreensaverId =
+  | 'snowfall'
+  | 'rain_ripples'
+  | 'fireflies'
+  | 'aurora_waves'
+  | 'blackout';
 
 export interface KeyConfig {
   actuationMm: number;      // 0.10 - 4.00
@@ -42,6 +49,8 @@ export interface ScreenConfig {
   showPixelGrid: boolean;
   customImageDataUrl: string | null;
   customImageFit: 'cover' | 'contain';
+  screensaver?: ScreensaverId;
+  sleepTimeoutMin?: number; // 0 = Off, 1..30 minutes
 }
 
 export type RgbMode = 'static' | 'reactive' | 'breathing' | 'rainbow' | 'off';

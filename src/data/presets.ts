@@ -1,4 +1,4 @@
-import type { KnobConfig, Profile } from '../types';
+import type { KnobConfig, Profile, ScreensaverId } from '../types';
 
 export const DEFAULT_PROFILES: Profile[] = [
   {
@@ -55,6 +55,8 @@ export const DEFAULT_PROFILES: Profile[] = [
       showPixelGrid: false,
       customImageDataUrl: null,
       customImageFit: 'cover',
+      screensaver: 'snowfall',
+      sleepTimeoutMin: 2,
     },
     rgb: {
       mode: 'reactive',
@@ -117,6 +119,8 @@ export const DEFAULT_PROFILES: Profile[] = [
       showPixelGrid: false,
       customImageDataUrl: null,
       customImageFit: 'cover',
+      screensaver: 'rain_ripples',
+      sleepTimeoutMin: 2,
     },
     rgb: {
       mode: 'static',
@@ -179,6 +183,8 @@ export const DEFAULT_PROFILES: Profile[] = [
       showPixelGrid: false,
       customImageDataUrl: null,
       customImageFit: 'cover',
+      screensaver: 'aurora_waves',
+      sleepTimeoutMin: 2,
     },
     rgb: {
       mode: 'breathing',
@@ -241,6 +247,8 @@ export const DEFAULT_PROFILES: Profile[] = [
       showPixelGrid: false,
       customImageDataUrl: null,
       customImageFit: 'cover',
+      screensaver: 'fireflies',
+      sleepTimeoutMin: 2,
     },
     rgb: {
       mode: 'rainbow',
@@ -335,4 +343,16 @@ export const ACCENT_SWATCHES = [
   { name: 'Emerald', hex: '#22C55E' },
   { name: 'Rose', hex: '#F43F5E' },
   { name: 'Amber', hex: '#F59E0B' },
+];
+
+export const SCREENSAVER_LIST: Array<{
+  id: ScreensaverId;
+  name: string;
+  desc: string;
+}> = [
+  { id: 'snowfall', name: 'Winter Snowfall', desc: 'Multi-depth snow drifting on pure black' },
+  { id: 'rain_ripples', name: 'Rain & Water', desc: 'Falling rain streaks and expanding ripples' },
+  { id: 'fireflies', name: 'Forest Fireflies', desc: 'Soft glowing fireflies in Lissajous drift' },
+  { id: 'aurora_waves', name: 'Aurora Waves', desc: 'Flowing northern-lights ribbons (full refresh)' },
+  { id: 'blackout', name: 'Pure Black', desc: 'Zero pixels lit for maximum panel life' },
 ];

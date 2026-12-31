@@ -1,4 +1,12 @@
-import type { KeyConfig, KeyId, PacketLogEntry, Profile, RgbConfig, ScreenConfig } from '../types';
+import type { KeyConfig, KeyId, PacketLogEntry, PollingRate, Profile, RgbConfig, ScreenConfig } from '../types';
+import {
+  extractGifFramesIfAnimated,
+  renderPulseWaveLoopFrame,
+  renderScreensaverFrame,
+  renderStatsHudFlashBg,
+  SS_H,
+  SS_W,
+} from '../utils/screensaverRenderer';
 
 export const SAYO_VID = 0x8089;
 export const SAYO_O3C_PID = 0x0009;
@@ -16,6 +24,7 @@ export const CMD = {
   INFO: 0x00,
   DEVICE_NAME: 0x01,
   SYS_INFO: 0x02,
+  SETTING: 0x03,
   SAVE_ALL: 0x0d,
   KEY: 0x10,
   LIGHT: 0x11,
@@ -24,6 +33,7 @@ export const CMD = {
   KEY_STATUS: 0x1e,
   IMAGE: 0x20,
   SCREEN_MAIN: 0x22,
+  SCREEN_SLEEP: 0x23,
   DISPLAY: 0x25,
   DISPLAY_OVERRIDE: 0x3e,
 } as const;
@@ -105,10 +115,44 @@ export interface AnalogKeyRecord {
   rawBytes: Uint8Array; // exact 24-byte snapshot to preserve calibration & flags
 }
 
+export interface HardwareDeviceConfig {
+  pollingRate: PollingRate;
+  maxUsbSpeedCode: number;
+  sleepTimeoutMin: number;
+  maxSleepTimeoutMin: number;
+}
+
 export interface HardwareHandshake {
   info: SayoDeviceInfo;
   analogKeys: Record<KeyId, AnalogKeyRecord | null>;
   bindings: Record<KeyId, { binding: string; label: string } | null>;
+  deviceConfig: HardwareDeviceConfig | null;
+}
+
+export function usbSpeedToPollingRate(code: number): PollingRate {
+  switch (code) {
+    case 1:
+      return 8000;
+    case 2:
+      return 4000;
+    case 3:
+      return 2000;
+    default:
+      return 1000;
+  }
+}
+
+export function pollingRateToUsbSpeed(hz: PollingRate): number {
+  switch (hz) {
+    case 8000:
+      return 1;
+    case 4000:
+      return 2;
+    case 2000:
+      return 3;
+    default:
+      return 0;
+  }
 }
 
 const HID_KEYCODE_MAP: Record<number, [string, string]> = {
@@ -464,6 +508,134 @@ function buildPictureLayer(picIndex: number, x: number, y: number, size = 56): U
   return b;
 }
 
+function rgb565DistSq(a: number, b: number): number {
+  const ar = (a >> 11) & 0x1f;
+  const ag = (a >> 5) & 0x3f;
+  const ab = a & 0x1f;
+  const br = (b >> 11) & 0x1f;
+  const bg = (b >> 5) & 0x3f;
+  const bb = b & 0x1f;
+  const dr = (ar - br) * 2;
+  const dg = ag - bg;
+  const db = (ab - bb) * 2;
+  return dr * dr + dg * dg + db * db;
+}
+
+/**
+ * Encodes 1 or more 160x80 LE16 565 frames into SayoDevice `type = 6` Palette+RLE
+ * DISPLAY_DATA format (verified from sayodevice_protocol.xlsx Sheet 7).
+ * Falls back to `type = 2` uncompressed when a single frame is smaller uncompressed.
+ */
+export function encodeSayoCompressedAsset(
+  frames: Uint8Array[],
+  delayMs = 90
+): Uint8Array {
+  const pixelCount = SS_W * SS_H;
+  if (frames.length === 0) return new Uint8Array(12);
+
+  // 1. Histogram across all frames to build shared palette (max 250 entries <= 0xFC)
+  const counts = new Map<number, number>();
+  for (const frame of frames) {
+    for (let i = 0; i < pixelCount; i++) {
+      const col = frame[i * 2] | (frame[i * 2 + 1] << 8);
+      counts.set(col, (counts.get(col) ?? 0) + 1);
+    }
+  }
+
+  const sorted = Array.from(counts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 250);
+  const palette = sorted.map(([col]) => col);
+  const colToIdx = new Map<number, number>();
+  palette.forEach((col, idx) => colToIdx.set(col, idx));
+
+  const resolveIdx = (col: number): number => {
+    const exact = colToIdx.get(col);
+    if (exact !== undefined) return exact;
+    let bestIdx = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < palette.length; i++) {
+      const d = rgb565DistSq(col, palette[i]);
+      if (d < bestD) {
+        bestD = d;
+        bestIdx = i;
+      }
+    }
+    colToIdx.set(col, bestIdx);
+    return bestIdx;
+  };
+
+  // 2. Encode palette table (LE16) + RLE stream
+  const stream: number[] = [];
+  for (const col of palette) {
+    stream.push(col & 0xff, (col >> 8) & 0xff);
+  }
+
+  const clampedDelay = Math.max(20, Math.min(2000, Math.round(delayMs)));
+  for (let f = 0; f < frames.length; f++) {
+    const frame = frames[f];
+    let i = 0;
+    while (i < pixelCount) {
+      const idx = resolveIdx(frame[i * 2] | (frame[i * 2 + 1] << 8));
+      let run = 1;
+      while (i + run < pixelCount && run < 255) {
+        const nextCol = frame[(i + run) * 2] | (frame[(i + run) * 2 + 1] << 8);
+        if (resolveIdx(nextCol) !== idx) break;
+        run++;
+      }
+      if (run >= 4) {
+        stream.push(0xff, run, idx);
+      } else {
+        for (let k = 0; k < run; k++) stream.push(idx);
+      }
+      i += run;
+    }
+
+    if (frames.length === 1) {
+      stream.push(0xff, 0x00); // end static compressed image
+    } else if (f < frames.length - 1) {
+      stream.push(0xff, 0x02, clampedDelay & 0xff, (clampedDelay >> 8) & 0xff);
+    } else {
+      stream.push(0xff, 0x03, clampedDelay & 0xff, (clampedDelay >> 8) & 0xff);
+    }
+  }
+
+  const paddedLen = (stream.length + 3) & ~3;
+
+  // For single-frame images, use uncompressed type=2 if RLE isn't smaller
+  if (frames.length === 1 && 12 + paddedLen >= 12 + frames[0].length) {
+    const raw = new Uint8Array(12 + frames[0].length);
+    raw[0] = 2; // uncompressed RGB565
+    raw[1] = 1;
+    writeU16LE(raw, 2, 0);
+    writeU16LE(raw, 4, SS_W);
+    writeU16LE(raw, 6, SS_H);
+    writeU32LE(raw, 8, frames[0].length);
+    raw.set(frames[0], 12);
+    return raw;
+  }
+
+  const out = new Uint8Array(12 + paddedLen);
+  out[0] = 6; // compressed palette+RLE
+  out[1] = frames.length & 0xff;
+  out[2] = palette.length & 0xff;
+  out[3] = 0;
+  writeU16LE(out, 4, SS_W);
+  writeU16LE(out, 6, SS_H);
+  writeU32LE(out, 8, paddedLen);
+  out.set(stream, 12);
+  return out;
+}
+
+function makeOffscreenCanvas(): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
+  const canvas = document.createElement('canvas');
+  canvas.width = SS_W;
+  canvas.height = SS_H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Could not initialize 160x80 offscreen canvas');
+  return { canvas, ctx };
+}
+
 interface PendingWaiter {
   echo: number;
   resolve: (cmds: ParsedV2SubPacket[]) => void;
@@ -485,6 +657,7 @@ export class SayoClient {
   private echoSeq = 0x12;
   private analogCache: Partial<Record<number, AnalogKeyRecord>> = {};
   private lightCache: Partial<Record<number, Uint8Array>> = {};
+  private deviceConfigCache: Uint8Array | null = null;
   private originalScreenLayers: Uint8Array[] = [];
   private screenLayerCount = 16;
   private screenLayerSize = 56;
@@ -739,10 +912,40 @@ export class SayoClient {
         // Optional cache — keeps 16 × 56B defaults
       }
 
+      // Read device settings (CMD 0x03) for USB polling rate & LCD sleep timeout
+      let deviceConfig: HardwareDeviceConfig | null = null;
+      try {
+        const cfgRes = await this.transactRaw([{ cmdId: CMD.SETTING, index: 0 }], 300);
+        const cfgPkt = cfgRes.find((r) => r.cmdId === CMD.SETTING && r.index === 0);
+        if (cfgPkt && cfgPkt.status === 0 && cfgPkt.data.length >= 24) {
+          this.deviceConfigCache = cfgPkt.data.slice();
+          const usbSpeedCode = cfgPkt.data[22];
+          const maxUsbSpeedCode = cfgPkt.data[23];
+          const sleepTimeoutMin = cfgPkt.data[10];
+          const maxSleepTimeoutMin = cfgPkt.data[11] || 30;
+          deviceConfig = {
+            pollingRate: usbSpeedToPollingRate(usbSpeedCode),
+            maxUsbSpeedCode,
+            sleepTimeoutMin,
+            maxSleepTimeoutMin,
+          };
+          this.onLog(
+            makePacketLog(
+              'RX',
+              cfgPkt.data.subarray(0, 14),
+              `CMD 0x03: USB=${deviceConfig.pollingRate}Hz (code ${usbSpeedCode}/${maxUsbSpeedCode}) · Sleep=${sleepTimeoutMin}m (max ${maxSleepTimeoutMin}m)`
+            )
+          );
+        }
+      } catch {
+        // Optional read
+      }
+
       return {
         info: { modelCode, firmwareVersion, firmwareHex: fwHex, apiList, name, lcdWidth, lcdHeight, lcdHz },
         analogKeys,
         bindings,
+        deviceConfig,
       };
     });
   }
@@ -780,10 +983,10 @@ export class SayoClient {
   }
 
   /**
-   * Safely read-modify-writes K1..K3 analog settings (0x1C), RGB (0x11), then commits to flash (0x0D).
-   * Preserves calibration (zero_pos, max_value), stroke, polarity, switch_type, and RT bounds!
+   * Safely read-modify-writes K1..K3 analog settings (0x1C), RGB (0x11), USB speed (0x03),
+   * then commits to flash (0x0D). Preserves calibration & all untouched bytes!
    */
-  async saveProfile(profile: Profile): Promise<void> {
+  async saveProfile(profile: Profile): Promise<{ usbSpeedChanged: boolean }> {
     return this.enqueue(async () => {
       const keyIds: KeyId[] = ['K1', 'K2', 'K3'];
 
@@ -839,6 +1042,11 @@ export class SayoClient {
       // Safe read-modify-write for key LEDs (0x11)
       await this.writeRgbInternal(profile.rgb);
 
+      // Safe read-modify-write for USB polling rate (0x03 offset 22)
+      const usbSpeedChanged = await this.writeDeviceSettingsInternal({
+        pollingRate: profile.pollingRate,
+      });
+
       // Commit RAM changes to flash (0x0D with magic constant 0x7296 -> [0x96, 0x72])
       const savePayload = new Uint8Array([0x96, 0x72]);
       const saveRes = await this.transactRaw([{ cmdId: CMD.SAVE_ALL, index: 0, data: savePayload }], 600);
@@ -852,7 +1060,91 @@ export class SayoClient {
             : 'Flash save (0x0D) sent — awaiting confirmation'
         )
       );
+      return { usbSpeedChanged };
     });
+  }
+
+  /**
+   * Public safe read-modify-write for USB polling rate (`offset 22`) and LCD sleep timeout (`offset 10`).
+   */
+  async writeDeviceSettings(
+    opts: { pollingRate?: PollingRate; sleepTimeoutMin?: number },
+    commitToFlash = false
+  ): Promise<boolean> {
+    return this.enqueue(async () => {
+      const usbSpeedChanged = await this.writeDeviceSettingsInternal(opts);
+      if (commitToFlash) {
+        const savePayload = new Uint8Array([0x96, 0x72]);
+        await this.transactRaw([{ cmdId: CMD.SAVE_ALL, index: 0, data: savePayload }], 800);
+      }
+      return usbSpeedChanged;
+    });
+  }
+
+  private async writeDeviceSettingsInternal(opts: {
+    pollingRate?: PollingRate;
+    sleepTimeoutMin?: number;
+  }): Promise<boolean> {
+    if (!this.deviceConfigCache || this.deviceConfigCache.length < 24) {
+      try {
+        const rd = await this.transactRaw([{ cmdId: CMD.SETTING, index: 0 }], 300);
+        const pkt = rd.find((r) => r.cmdId === CMD.SETTING && r.index === 0);
+        if (pkt && pkt.status === 0 && pkt.data.length >= 24) {
+          this.deviceConfigCache = pkt.data.slice();
+        }
+      } catch {
+        return false;
+      }
+    }
+    if (!this.deviceConfigCache || this.deviceConfigCache.length < 24) return false;
+
+    const out = this.deviceConfigCache.slice();
+    let changed = false;
+    let usbSpeedChanged = false;
+
+    if (opts.pollingRate !== undefined) {
+      const targetCode = pollingRateToUsbSpeed(opts.pollingRate);
+      const maxCode = out[23] || 3;
+      const clamped = Math.max(0, Math.min(maxCode, targetCode));
+      if (out[22] !== clamped) {
+        out[22] = clamped;
+        changed = true;
+        usbSpeedChanged = true;
+      }
+    }
+
+    if (opts.sleepTimeoutMin !== undefined) {
+      const maxSleep = out[11] || 30;
+      const clamped = Math.max(0, Math.min(maxSleep, Math.round(opts.sleepTimeoutMin)));
+      if (out[10] !== clamped) {
+        out[10] = clamped;
+        changed = true;
+      }
+    }
+
+    if (!changed) return false;
+
+    const res = await this.transactRaw([{ cmdId: CMD.SETTING, index: 0, data: out }], 400);
+    const ack = res.find((r) => r.cmdId === CMD.SETTING && r.index === 0);
+    if (ack && ack.status === 0) {
+      this.deviceConfigCache = ack.data.length >= 24 ? ack.data.slice() : out;
+      this.onLog(
+        makePacketLog(
+          'TX',
+          new Uint8Array([out[10], out[11], out[22], out[23]]),
+          `CMD 0x03 updated: USB=${usbSpeedToPollingRate(out[22])}Hz · Sleep=${out[10]}m`
+        )
+      );
+      return usbSpeedChanged;
+    }
+    this.onLog(
+      makePacketLog(
+        'INFO',
+        null,
+        `CMD 0x03 write returned status=0x${(ack?.status ?? 0xff).toString(16).toUpperCase()}`
+      )
+    );
+    return false;
   }
 
   /**
@@ -1043,12 +1335,11 @@ export class SayoClient {
   }
 
   /**
-   * Uploads a 160x80 uncompressed RGB565/BGR565 DISPLAY_DATA image into the O3C user image
-   * flash bank (`CMD 0x20`, `index = 1`) with 4096-byte SPI flash sector alignment.
+   * Uploads 1 or more DISPLAY_DATA assets (static, compressed RLE, or multi-frame animations)
+   * into the O3C user image flash bank (`CMD 0x20`, `index = 1`) aligned to 4KB SPI sectors.
    */
-  private async uploadUserImageToFlash(
-    canvas: HTMLCanvasElement,
-    colorOrder: 'rgb565' | 'bgr565' = 'rgb565',
+  private async uploadDisplayAssetsToFlash(
+    assets: Uint8Array[],
     onProgress?: (pct: number) => void
   ): Promise<void> {
     // 1. Probe max user image flash capacity using address 0xFFFFFFFF
@@ -1073,23 +1364,20 @@ export class SayoClient {
       this.onLog(makePacketLog('INFO', null, 'CMD 0x20 capacity probe timed out — continuing upload'));
     }
 
-    // 2. Encode 160x80 pixels and build 12-byte DISPLAY_DATA header + 4KB-aligned buffer
-    const pixels = encodeCanvasToDisplay565(canvas, colorOrder); // 25,600 bytes
-    const rawTotal = 12 + pixels.length; // 25,612 bytes
-    const alignedLen = Math.ceil(rawTotal / 4096) * 4096; // 28,672 bytes
+    // 2. Concatenate all DISPLAY_DATA assets & zero-pad to 4096B sector alignment
+    const rawTotal = assets.reduce((sum, a) => sum + a.length, 0);
+    const alignedLen = Math.ceil(rawTotal / 4096) * 4096;
 
     if (maxBytes > 0 && alignedLen > maxBytes) {
-      throw new Error(`Image exceeds O3C user flash capacity (${maxBytes} B)`);
+      throw new Error(`Assets (${alignedLen}B) exceed O3C user flash capacity (${maxBytes}B)`);
     }
 
     const buf = new Uint8Array(alignedLen);
-    buf[0] = 2; // type = 2 (uncompressed image)
-    buf[1] = 1; // frame_number = 1
-    writeU16LE(buf, 2, 0); // color_table_count / unused
-    writeU16LE(buf, 4, 160);
-    writeU16LE(buf, 6, 80);
-    writeU32LE(buf, 8, pixels.length);
-    buf.set(pixels, 12);
+    let writeOff = 0;
+    for (const a of assets) {
+      buf.set(a, writeOff);
+      writeOff += a.length;
+    }
 
     // 3. Stream chunks sequentially (leaves 4-byte null terminator in every HID report)
     const chunkSize = this.isHighSpeed ? 1008 : 48;
@@ -1099,7 +1387,7 @@ export class SayoClient {
       makePacketLog(
         'TX',
         buf.subarray(0, 12),
-        `Uploading 160×80 ${colorOrder.toUpperCase()} image to O3C flash (${alignedLen}B, ${totalChunks} chunks)`
+        `Uploading ${assets.length} display asset(s) to O3C flash (${rawTotal}B / ${alignedLen}B, ${totalChunks} chunks)`
       )
     );
 
@@ -1121,7 +1409,7 @@ export class SayoClient {
         }
       }
       if (!res) {
-        throw lastErr instanceof Error ? lastErr : new Error(`Image upload timed out at offset ${addr}`);
+        throw lastErr instanceof Error ? lastErr : new Error(`Asset upload timed out at offset ${addr}`);
       }
 
       const ack = res.find((r) => r.cmdId === CMD.IMAGE && r.index === 1);
@@ -1130,8 +1418,8 @@ export class SayoClient {
         throw new Error(`CMD 0x20 write failed at offset ${addr} (status=${st})`);
       }
 
-      if (onProgress && (i % Math.max(1, Math.floor(totalChunks / 16)) === 0 || i === totalChunks - 1)) {
-        onProgress(Math.round(((i + 1) / totalChunks) * 80));
+      if (onProgress && (i % Math.max(1, Math.floor(totalChunks / 18)) === 0 || i === totalChunks - 1)) {
+        onProgress(Math.round(((i + 1) / totalChunks) * 100));
       }
     }
 
@@ -1146,16 +1434,17 @@ export class SayoClient {
     }
 
     this.onLog(
-      makePacketLog('RX', new Uint8Array([0x20, 0x01]), `Image uploaded to O3C flash OK (${alignedLen}B)`)
+      makePacketLog('RX', new Uint8Array([0x20, 0x01]), `Uploaded ${assets.length} asset(s) to O3C flash OK (${alignedLen}B)`)
     );
   }
 
   /**
-   * Saves a screen permanently into O3C flash (`CMD 0x20` for images/templates + ALL 16
-   * `CMD 0x22` ScreenMain layers + `CMD 0x0D` commit). Persists even after unplugging USB!
+   * Saves BOTH Main Screen (`CMD 0x22`, animated/live 60 FPS) AND anti-burn-in Nature Screensaver
+   * (`CMD 0x23`) + Idle Timeout (`CMD 0x03`) permanently into O3C flash!
    */
   async savePermanentScreen(
     screen: ScreenConfig,
+    profile: Profile,
     canvas?: HTMLCanvasElement | null,
     onProgress?: (pct: number) => void
   ): Promise<void> {
@@ -1168,60 +1457,155 @@ export class SayoClient {
 
       const count = Math.max(8, this.screenLayerCount);
       const sz = this.screenLayerSize;
+      const order = screen.colorOrder || 'rgb565';
       const accent565 = hexToRgb565(screen.accentColor || '#FF4D00');
       const tag = (screen.gamerTag || 'SAYO // O3C').trim();
 
-      // Always initialize ALL layers to Null (0x00) so no stale factory default layer remains
-      const layers: Uint8Array[] = Array.from({ length: count }, () => buildNullLayer(sz));
+      const assets: Uint8Array[] = [];
+      const mainLayers: Uint8Array[] = Array.from({ length: count }, () => buildNullLayer(sz));
+      const sleepLayers: Uint8Array[] = Array.from({ length: count }, () => buildNullLayer(sz));
 
+      // --- 1. Build Main Screen (CMD 0x22) ---
       if (screen.template === 'bongo_cat') {
-        layers[0] = buildClearLayer(0xffff, sz);
-        layers[1] = buildWidgetLayer(0, 4, 0, 0, 0x0000, 0xffff, 1, sz); // Native 60 FPS Bongo Cat
-        layers[2] = buildAsciiLayer(tag, 4, 2, accent565, sz);
+        mainLayers[0] = buildClearLayer(0xffff, sz);
+        mainLayers[1] = buildWidgetLayer(0, 4, 0, 0, 0x0000, 0xffff, 1, sz); // Native 60 FPS Bongo Cat
+        mainLayers[2] = buildAsciiLayer(tag, 4, 2, accent565, sz);
+        mainLayers[3] = buildCounterLayer(0, 0, 62, 0x0000, sz);
+        mainLayers[4] = buildCounterLayer(1, 56, 62, 0x0000, sz);
+        mainLayers[5] = buildCounterLayer(2, 112, 62, 0x0000, sz);
       } else if (screen.template === 'minimal_clock') {
-        layers[0] = buildClearLayer(0x0000, sz);
-        layers[1] = buildAsciiLayer(tag, 12, 4, accent565, sz);
-        layers[2] = buildWidgetLayer(0, 6, 8, 24, accent565, 0x0000, 1, sz); // Native clock
+        mainLayers[0] = buildClearLayer(0x0000, sz);
+        mainLayers[1] = buildAsciiLayer(tag, 12, 4, accent565, sz);
+        mainLayers[2] = buildWidgetLayer(0, 6, 8, 24, accent565, 0x0000, 1, sz); // Native clock
       } else if (screen.template === 'travel_bars') {
-        layers[0] = buildClearLayer(0x0000, sz);
-        layers[1] = buildAsciiLayer(tag, 12, 2, accent565, sz);
-        layers[2] = buildWidgetLayer(0, 1, 19, 20, accent565, 0x0000, 1, sz);
-        layers[3] = buildWidgetLayer(1, 1, 69, 20, accent565, 0x0000, 1, sz);
-        layers[4] = buildWidgetLayer(2, 1, 119, 20, accent565, 0x0000, 1, sz);
-        layers[5] = buildCounterLayer(0, 0, 60, accent565, sz);
-        layers[6] = buildCounterLayer(1, 56, 60, accent565, sz);
-        layers[7] = buildCounterLayer(2, 112, 60, accent565, sz);
-      } else {
-        // custom_image, stats_hud, pulse_wave: upload exact 160x80 canvas to CMD 0x20 user flash
-        if (!canvas) {
-          throw new Error('Screen canvas not ready');
+        mainLayers[0] = buildClearLayer(0x0000, sz);
+        mainLayers[1] = buildAsciiLayer(tag, 12, 2, accent565, sz);
+        mainLayers[2] = buildWidgetLayer(0, 1, 19, 20, accent565, 0x0000, 1, sz);
+        mainLayers[3] = buildWidgetLayer(1, 1, 69, 20, accent565, 0x0000, 1, sz);
+        mainLayers[4] = buildWidgetLayer(2, 1, 119, 20, accent565, 0x0000, 1, sz);
+        mainLayers[5] = buildCounterLayer(0, 0, 60, accent565, sz);
+        mainLayers[6] = buildCounterLayer(1, 56, 60, accent565, sz);
+        mainLayers[7] = buildCounterLayer(2, 112, 60, accent565, sz);
+      } else if (screen.template === 'stats_hud') {
+        // Custom Swiss HUD background + LIVE 60 FPS native pressure bars & counters on top!
+        const { canvas: bgC, ctx: bgCtx } = makeOffscreenCanvas();
+        renderStatsHudFlashBg(bgCtx, profile);
+        const bgAsset = encodeSayoCompressedAsset([encodeCanvasToDisplay565(bgC, order)]);
+        assets.push(bgAsset);
+        mainLayers[0] = buildPictureLayer(0, 0, 0, sz);
+        mainLayers[1] = buildAsciiLayer(tag, 10, 4, accent565, sz);
+        mainLayers[2] = buildWidgetLayer(0, 1, 19, 20, accent565, 0x0000, 1, sz);
+        mainLayers[3] = buildWidgetLayer(1, 1, 69, 20, accent565, 0x0000, 1, sz);
+        mainLayers[4] = buildWidgetLayer(2, 1, 119, 20, accent565, 0x0000, 1, sz);
+        mainLayers[5] = buildCounterLayer(0, 0, 62, accent565, sz);
+        mainLayers[6] = buildCounterLayer(1, 56, 62, accent565, sz);
+        mainLayers[7] = buildCounterLayer(2, 112, 62, accent565, sz);
+      } else if (screen.template === 'pulse_wave') {
+        // Seamless 16-frame looping equalizer animation compressed via type=6 RLE!
+        const { canvas: animC, ctx: animCtx } = makeOffscreenCanvas();
+        const frames: Uint8Array[] = [];
+        const total = 16;
+        for (let i = 0; i < total; i++) {
+          renderPulseWaveLoopFrame(animCtx, profile, i / total);
+          frames.push(encodeCanvasToDisplay565(animC, order));
         }
-        await this.uploadUserImageToFlash(canvas, screen.colorOrder || 'rgb565', onProgress);
-        layers[0] = buildPictureLayer(0, 0, 0, sz);
+        const waveAsset = encodeSayoCompressedAsset(frames, 85);
+        assets.push(waveAsset);
+        mainLayers[0] = buildPictureLayer(0, 0, 0, sz);
+        mainLayers[1] = buildAsciiLayer(tag, 10, 4, accent565, sz);
+      } else {
+        // custom_image: decode animated GIF if applicable, else encode current canvas
+        let mainAsset: Uint8Array | null = null;
+        if (screen.customImageDataUrl) {
+          const decoded = await extractGifFramesIfAnimated(
+            screen.customImageDataUrl,
+            order,
+            screen.customImageFit,
+            16
+          );
+          if (decoded && decoded.frames.length > 1) {
+            mainAsset = encodeSayoCompressedAsset(decoded.frames, decoded.delayMs);
+            this.onLog(
+              makePacketLog('INFO', null, `Encoded animated GIF: ${decoded.frames.length} frames (${mainAsset.length}B)`)
+            );
+          }
+        }
+        if (!mainAsset) {
+          if (!canvas) throw new Error('Screen canvas not ready');
+          mainAsset = encodeSayoCompressedAsset([encodeCanvasToDisplay565(canvas, order)]);
+        }
+        assets.push(mainAsset);
+        mainLayers[0] = buildPictureLayer(0, 0, 0, sz);
       }
 
-      // Write ALL layers one-by-one and verify every ACK status === 0
-      let okCount = 0;
+      // --- 2. Build Anti-Burn-In Nature Screensaver (CMD 0x23 ScreenSleep) ---
+      const ssId = screen.screensaver || 'snowfall';
+      if (ssId === 'blackout') {
+        sleepLayers[0] = buildClearLayer(0x0000, sz);
+      } else {
+        const { canvas: ssC, ctx: ssCtx } = makeOffscreenCanvas();
+        const renderSsAsset = (frameCount: number, delayMs: number): Uint8Array => {
+          const frames: Uint8Array[] = [];
+          for (let i = 0; i < frameCount; i++) {
+            renderScreensaverFrame(ssCtx, ssId, i / frameCount, screen.accentColor);
+            frames.push(encodeCanvasToDisplay565(ssC, order));
+          }
+          return encodeSayoCompressedAsset(frames, delayMs);
+        };
+
+        let ssAsset = renderSsAsset(20, 90);
+        const mainBytes = assets.reduce((s, a) => s + a.length, 0);
+        if (mainBytes + ssAsset.length > 230_000) {
+          // Auto-trim to 12 frames so main screen + screensaver always fit inside 245,760B
+          ssAsset = renderSsAsset(12, 140);
+        }
+        const sleepPicIdx = assets.length;
+        assets.push(ssAsset);
+        sleepLayers[0] = buildPictureLayer(sleepPicIdx, 0, 0, sz);
+        this.onLog(
+          makePacketLog('INFO', null, `Screensaver "${ssId}" packed as Asset #${sleepPicIdx} (${ssAsset.length}B)`)
+        );
+      }
+
+      // --- 3. Upload assets to CMD 0x20 user flash bank ---
+      if (assets.length > 0) {
+        await this.uploadDisplayAssetsToFlash(assets, (p) => onProgress?.(Math.round(p * 0.72)));
+      }
+
+      // --- 4. Write ALL ScreenMain (0x22) layers ---
       for (let i = 0; i < count; i++) {
         const res = await this.transactRaw(
-          [{ cmdId: CMD.SCREEN_MAIN, index: i, data: layers[i] }],
+          [{ cmdId: CMD.SCREEN_MAIN, index: i, data: mainLayers[i] }],
           500
         );
         const ack = res.find((r) => r.cmdId === CMD.SCREEN_MAIN && r.index === i);
         if (!ack || ack.status !== 0) {
           const st = ack ? `0x${ack.status.toString(16).toUpperCase()}` : 'none';
-          this.onLog(
-            makePacketLog('INFO', layers[i], `Layer ${i} (0x22) failed with status=${st}`)
-          );
           throw new Error(`ScreenMain layer ${i} rejected (status=${st})`);
         }
-        okCount++;
-        if (onProgress) {
-          onProgress(80 + Math.round(((i + 1) / count) * 15));
-        }
+        onProgress?.(72 + Math.round(((i + 1) / count) * 12));
       }
 
-      // Commit to SPI flash permanently (0x0D with magic 0x7296)
+      // --- 5. Write ALL ScreenSleep (0x23) layers ---
+      for (let i = 0; i < count; i++) {
+        const res = await this.transactRaw(
+          [{ cmdId: CMD.SCREEN_SLEEP, index: i, data: sleepLayers[i] }],
+          500
+        );
+        const ack = res.find((r) => r.cmdId === CMD.SCREEN_SLEEP && r.index === i);
+        if (!ack || ack.status !== 0) {
+          const st = ack ? `0x${ack.status.toString(16).toUpperCase()}` : 'none';
+          throw new Error(`ScreenSleep layer ${i} rejected (status=${st})`);
+        }
+        onProgress?.(84 + Math.round(((i + 1) / count) * 10));
+      }
+
+      // --- 6. Update LCD idle sleep timeout (CMD 0x03 offset 10) ---
+      if (screen.sleepTimeoutMin !== undefined) {
+        await this.writeDeviceSettingsInternal({ sleepTimeoutMin: screen.sleepTimeoutMin });
+      }
+
+      // --- 7. Commit to SPI flash permanently (0x0D with magic 0x7296) ---
       const savePayload = new Uint8Array([0x96, 0x72]);
       const saveRes = await this.transactRaw(
         [{ cmdId: CMD.SAVE_ALL, index: 0, data: savePayload }],
@@ -1233,7 +1617,6 @@ export class SayoClient {
         throw new Error(`Flash commit (0x0D) failed (status=${st})`);
       }
 
-      // Force immediate redraw from the newly saved flash layers
       await new Promise((r) => window.setTimeout(r, 60));
       await this.sendFireAndForget(
         [{ cmdId: CMD.DISPLAY_OVERRIDE, index: 0, data: new Uint8Array([0, 0, 0, 0, 0]) }],
@@ -1245,7 +1628,7 @@ export class SayoClient {
         makePacketLog(
           'RX',
           savePayload,
-          `Permanent screen "${screen.template}" saved (${okCount}/${count} layers × ${sz}B + 0x0D ACK)`
+          `Saved "${screen.template}" + screensaver "${ssId}" (${count}×0x22, ${count}×0x23, 0x0D ACK)`
         )
       );
     });

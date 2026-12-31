@@ -12,6 +12,7 @@ import type {
   KeyId,
   KnobConfig,
   PacketLogEntry,
+  PollingRate,
   Profile,
   RgbConfig,
   ScreenConfig,
@@ -39,7 +40,16 @@ function loadProfiles(): Profile[] {
     const raw = localStorage.getItem(STORAGE_PROFILES);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.map((p: Profile) => ({
+          ...p,
+          screen: {
+            ...p.screen,
+            screensaver: p.screen?.screensaver || 'snowfall',
+            sleepTimeoutMin: p.screen?.sleepTimeoutMin ?? 2,
+          },
+        }));
+      }
     }
   } catch {
     // ignore storage errors
@@ -69,6 +79,9 @@ export function App() {
   const [connectError, setConnectError] = useState<string | null>(null);
   const [deviceName, setDeviceName] = useState<string | null>(null);
   const [firmwareHex, setFirmwareHex] = useState<string | null>(null);
+  const [activeHardwareHz, setActiveHardwareHz] = useState<number>(1000);
+  const [maxSleepTimeoutMin, setMaxSleepTimeoutMin] = useState<number>(30);
+  const [displaySubMode, setDisplaySubMode] = useState<'main' | 'screensaver'>('main');
   const [udevHintVisible, setUdevHintVisible] = useState(false);
   const [packetLog, setPacketLog] = useState<PacketLogEntry[]>([]);
   const [flashProgress, setFlashProgress] = useState<number | null>(null);
@@ -115,6 +128,10 @@ export function App() {
   useEffect(() => {
     localStorage.setItem(STORAGE_ACTIVE, activeProfileId);
   }, [activeProfileId]);
+
+  useEffect(() => {
+    if (activeTab !== 'display') setDisplaySubMode('main');
+  }, [activeTab]);
 
   // Cleanup WebHID client on unmount
   useEffect(() => {
@@ -311,6 +328,14 @@ export function App() {
     [activeProfile.keys, handleUpdateKeyConfig, showToast]
   );
 
+  const handleUpdatePollingRate = useCallback(
+    (pollingRate: PollingRate) => {
+      updateActiveProfile((p) => ({ ...p, pollingRate }));
+      markDirty('Keys');
+    },
+    [updateActiveProfile, markDirty]
+  );
+
   const handleUpdateScreen = useCallback(
     (patch: Partial<ScreenConfig>) => {
       updateActiveProfile((p) => ({ ...p, screen: { ...p.screen, ...patch } }));
@@ -340,6 +365,7 @@ export function App() {
     setClient(null);
     setDeviceName(null);
     setFirmwareHex(null);
+    setDisplaySubMode('main');
     setHasRestOffset(false);
     setTareEnabled(false);
     setDirtySections([]);
@@ -396,11 +422,21 @@ export function App() {
               nextKeys[id] = { ...nextKeys[id], binding: bnd.binding, label: bnd.label };
             }
           });
-          loadedProfile = { ...p, keys: nextKeys };
+          loadedProfile = {
+            ...p,
+            pollingRate: hs.deviceConfig?.pollingRate ?? (newClient.isHighSpeed ? 8000 : 1000),
+            keys: nextKeys,
+            screen: {
+              ...p.screen,
+              sleepTimeoutMin: hs.deviceConfig?.sleepTimeoutMin ?? p.screen.sleepTimeoutMin ?? 2,
+            },
+          };
           return loadedProfile;
         })
       );
 
+      setActiveHardwareHz(hs.deviceConfig?.pollingRate ?? (newClient.isHighSpeed ? 8000 : 1000));
+      setMaxSleepTimeoutMin(hs.deviceConfig?.maxSleepTimeoutMin ?? 30);
       savedProfileRef.current = JSON.parse(JSON.stringify(loadedProfile)) as Profile;
       setDirtySections([]);
       setTareOffsets(restMap);
@@ -449,19 +485,24 @@ export function App() {
     setSaving(true);
     busyIoRef.current = true;
     try {
-      await client.saveProfile(activeProfile);
+      const { usbSpeedChanged } = await client.saveProfile(activeProfile);
       if (dirtySections.includes('Display')) {
         setLiveStreaming(false);
         setSaveScreenProgress(1);
         await client.savePermanentScreen(
           activeProfile.screen,
+          activeProfile,
           screenCanvasRef.current,
           (pct) => setSaveScreenProgress(pct)
         );
       }
       savedProfileRef.current = JSON.parse(JSON.stringify(activeProfile)) as Profile;
       setDirtySections([]);
-      showToast('All changes saved to O3C flash!');
+      showToast(
+        usbSpeedChanged
+          ? `Saved to O3C! Unplug & replug USB-C to switch to ${activeProfile.pollingRate}Hz`
+          : 'All changes saved to O3C flash!'
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Save failed';
       appendLog(makePacketLog('INFO', null, `Save error: ${msg}`));
@@ -524,6 +565,7 @@ export function App() {
     try {
       await client.savePermanentScreen(
         activeProfile.screen,
+        activeProfile,
         screenCanvasRef.current,
         (pct) => setSaveScreenProgress(pct)
       );
@@ -640,6 +682,11 @@ export function App() {
               onResetCustomPhoto={handleResetCustomPhoto}
               onResetCounters={resetCounters}
               screenCanvasRef={screenCanvasRef}
+              previewScreensaver={
+                activeTab === 'display' && displaySubMode === 'screensaver'
+                  ? activeProfile.screen.screensaver || 'snowfall'
+                  : null
+              }
               tareEnabled={tareEnabled}
               onToggleTare={handleToggleTare}
               hasRestOffset={hasRestOffset}
@@ -651,10 +698,12 @@ export function App() {
                 <PerformancePanel
                   profile={activeProfile}
                   selectedKeys={selectedKeys}
+                  activeHardwareHz={activeHardwareHz}
                   onToggleKey={handleToggleKey}
                   onSelectAllKeys={handleSelectAllKeys}
                   onUpdateKeyConfig={handleUpdateKeyConfig}
                   onApplyKeyToAll={handleApplyKeyToAll}
+                  onUpdatePollingRate={handleUpdatePollingRate}
                 />
               )}
 
@@ -662,6 +711,9 @@ export function App() {
                 <DisplayStudioPanel
                   profile={activeProfile}
                   telemetry={snapshot}
+                  subMode={displaySubMode}
+                  onChangeSubMode={setDisplaySubMode}
+                  maxSleepTimeoutMin={maxSleepTimeoutMin}
                   onUpdateScreen={handleUpdateScreen}
                   onToggleStream={handleToggleStream}
                   onSavePermanentScreen={handleSavePermanentScreen}

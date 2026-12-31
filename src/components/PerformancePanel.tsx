@@ -1,17 +1,20 @@
 import React from 'react';
 import { Copy } from 'lucide-react';
-import type { KeyConfig, KeyId, Profile } from '../types';
+import type { KeyConfig, KeyId, PollingRate, Profile } from '../types';
 
 interface PerformancePanelProps {
   profile: Profile;
   selectedKeys: KeyId[];
+  activeHardwareHz: number;
   onToggleKey: (k: KeyId) => void;
   onSelectAllKeys: () => void;
   onUpdateKeyConfig: (targets: KeyId[], patch: Partial<KeyConfig>) => void;
   onApplyKeyToAll: (source: KeyId) => void;
+  onUpdatePollingRate: (hz: PollingRate) => void;
 }
 
 const KEY_IDS: KeyId[] = ['K1', 'K2', 'K3'];
+const POLLING_RATES: PollingRate[] = [1000, 2000, 4000, 8000];
 
 const ToggleSwitch: React.FC<{
   checked: boolean;
@@ -53,10 +56,12 @@ function keysHaveSamePerf(a: KeyConfig, b: KeyConfig): boolean {
 export const PerformancePanel: React.FC<PerformancePanelProps> = ({
   profile,
   selectedKeys,
+  activeHardwareHz,
   onToggleKey,
   onSelectAllKeys,
   onUpdateKeyConfig,
   onApplyKeyToAll,
+  onUpdatePollingRate,
 }) => {
   const allSelected = selectedKeys.length === 3;
   const primaryKey: KeyId = selectedKeys[0] || 'K1';
@@ -225,6 +230,45 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({
             checked={refKey.continuousRt}
             onChange={(next) => onUpdateKeyConfig(selectedKeys, { continuousRt: next })}
           />
+        </div>
+
+        {/* USB Polling Rate (CMD 0x03) */}
+        <div className="mt-5 border-t border-[var(--border)] pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <span className="font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+              USB Polling Rate
+            </span>
+            <div className="flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg-chip)] p-0.5 font-mono text-[11px]">
+              {POLLING_RATES.map((hz) => {
+                const active = profile.pollingRate === hz;
+                return (
+                  <button
+                    key={hz}
+                    type="button"
+                    onClick={() => onUpdatePollingRate(hz)}
+                    className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                      active
+                        ? 'bg-[var(--bg-card)] text-[var(--accent)] shadow-sm'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {hz} Hz
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <p
+            className={`mt-1.5 font-mono text-[10px] ${
+              profile.pollingRate !== activeHardwareHz
+                ? 'text-amber-500'
+                : 'text-[var(--text-muted)]'
+            }`}
+          >
+            {profile.pollingRate !== activeHardwareHz
+              ? `Pending change (${activeHardwareHz} Hz → ${profile.pollingRate} Hz) — save, then unplug & replug USB-C.`
+              : 'Hardware setting (CMD 0x03) — replug USB-C after saving to apply.'}
+          </p>
         </div>
 
         {/* Conditional Apply to All footer */}

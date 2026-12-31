@@ -1,7 +1,7 @@
 import React, { useRef } from 'react';
-import { Download, Grid3X3, Radio, RotateCw, Save, Upload } from 'lucide-react';
-import type { Profile, ScreenConfig, ScreenTemplateId, TelemetrySnapshot } from '../types';
-import { ACCENT_SWATCHES } from '../data/presets';
+import { Download, Grid3X3, Moon, Radio, RotateCw, Save, Upload } from 'lucide-react';
+import type { Profile, ScreenConfig, ScreenTemplateId, ScreensaverId, TelemetrySnapshot } from '../types';
+import { ACCENT_SWATCHES, SCREENSAVER_LIST } from '../data/presets';
 import { ScreenCanvas } from './ScreenCanvas';
 import { encodeCanvasToRGB565 } from '../hid/sayoProtocol';
 import { downloadCanvasPng, downloadRgb565Bin } from '../utils/screenRenderer';
@@ -9,6 +9,9 @@ import { downloadCanvasPng, downloadRgb565Bin } from '../utils/screenRenderer';
 interface DisplayStudioPanelProps {
   profile: Profile;
   telemetry: TelemetrySnapshot;
+  subMode: 'main' | 'screensaver';
+  onChangeSubMode: (mode: 'main' | 'screensaver') => void;
+  maxSleepTimeoutMin: number;
   onUpdateScreen: (patch: Partial<ScreenConfig>) => void;
   onToggleStream: () => void;
   onSavePermanentScreen: () => void;
@@ -20,17 +23,22 @@ interface DisplayStudioPanelProps {
 }
 
 const TEMPLATES: Array<{ id: ScreenTemplateId; name: string; desc: string }> = [
-  { id: 'stats_hud', name: 'Stats HUD', desc: 'KPS + MAX + Count + live graph' },
-  { id: 'bongo_cat', name: 'Bongo Cat', desc: 'Original reactive Sayo Bongo Cat' },
-  { id: 'minimal_clock', name: 'Minimal Clock', desc: 'Swiss clock + tag + 8KHz' },
-  { id: 'travel_bars', name: 'Travel Bars', desc: 'Real-time mm travel meters' },
-  { id: 'pulse_wave', name: 'Pulse Wave', desc: 'Rhythm equalizer bars' },
-  { id: 'custom_image', name: 'Image / GIF', desc: 'Upload PNG, JPG, or GIF' },
+  { id: 'stats_hud', name: 'Stats HUD', desc: 'Live 60 FPS bars + Swiss HUD frame' },
+  { id: 'bongo_cat', name: 'Bongo Cat', desc: 'Live 60 FPS reactive Bongo Cat' },
+  { id: 'minimal_clock', name: 'Minimal Clock', desc: 'Live native clock + gamer tag' },
+  { id: 'travel_bars', name: 'Travel Bars', desc: 'Live 60 FPS mm travel meters' },
+  { id: 'pulse_wave', name: 'Pulse Wave', desc: '16-frame looping wave animation' },
+  { id: 'custom_image', name: 'Image / GIF', desc: 'Upload PNG, JPG, or animated GIF' },
 ];
+
+const TIMEOUT_OPTIONS = [0, 1, 2, 5, 10, 15];
 
 export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
   profile,
   telemetry,
+  subMode,
+  onChangeSubMode,
+  maxSleepTimeoutMin,
   onUpdateScreen,
   onToggleStream,
   onSavePermanentScreen,
@@ -42,6 +50,9 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
 }) => {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const { screen } = profile;
+  const activeScreensaver: ScreensaverId = screen.screensaver || 'snowfall';
+  const activeTimeout = screen.sleepTimeoutMin ?? 2;
+  const timeoutChoices = TIMEOUT_OPTIONS.filter((m) => m === 0 || m <= Math.max(1, maxSleepTimeoutMin));
 
   const handleFile = (file: File | undefined) => {
     if (!file) return;
@@ -76,45 +87,142 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
         <div>
           <h2 className="text-[19px] font-semibold tracking-tight">Display Studio — 160×80 IPS</h2>
           <p className="mt-0.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
-            0.96&quot; NATIVE COLOR // RGB565 (25,600 BYTES)
+            {subMode === 'screensaver'
+              ? 'ANTI BURN-IN SCREENSAVER // CMD 0x23 (SCREENSLEEP)'
+              : '0.96" NATIVE COLOR // LIVE 60 FPS & RLE ANIMATIONS'}
           </p>
         </div>
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => onUpdateScreen({ showPixelGrid: !screen.showPixelGrid })}
-            className={`flex items-center gap-1 rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors ${
-              screen.showPixelGrid
-                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                : 'border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
-            }`}
-          >
-            <Grid3X3 className="h-3.5 w-3.5" />
-            <span>Grid</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onUpdateScreen({ rotation: screen.rotation === 0 ? 180 : 0 })}
-            className="flex items-center gap-1 rounded-md border border-[var(--border)] px-2.5 py-1 font-mono text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition-colors"
-          >
-            <RotateCw className="h-3.5 w-3.5" />
-            <span>{screen.rotation}°</span>
-          </button>
+
+        <div className="flex items-center gap-2">
+          {/* Sub-mode pill: Main Screen | Screensaver */}
+          <div className="flex items-center rounded-lg border border-[var(--border)] bg-[var(--bg-chip)] p-0.5 font-mono text-[11px]">
+            <button
+              type="button"
+              onClick={() => onChangeSubMode('main')}
+              className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                subMode === 'main'
+                  ? 'bg-[var(--bg-card)] text-[var(--text-primary)] shadow-sm'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              Main Screen
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeSubMode('screensaver')}
+              className={`flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors ${
+                subMode === 'screensaver'
+                  ? 'bg-[var(--bg-card)] text-[var(--accent)] shadow-sm'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Moon className="h-3 w-3" />
+              <span>Screensaver</span>
+            </button>
+          </div>
         </div>
       </div>
 
       {/* Large preview */}
-      <div className="flex items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--bg-card-subtle)] p-6">
+      <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--bg-card-subtle)] p-6">
         <div className="w-full max-w-[360px] overflow-hidden rounded-[4px] border border-black/50 shadow-xl" style={{ aspectRatio: '2 / 1' }}>
           <ScreenCanvas
             profile={profile}
             telemetry={telemetry}
             showGrid={screen.showPixelGrid}
+            previewScreensaver={subMode === 'screensaver' ? activeScreensaver : null}
             className="h-full w-full"
           />
         </div>
+        {subMode === 'main' && (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onUpdateScreen({ showPixelGrid: !screen.showPixelGrid })}
+              className={`flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] transition-colors ${
+                screen.showPixelGrid
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'border-[var(--border)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
+              }`}
+            >
+              <Grid3X3 className="h-3 w-3" />
+              <span>Grid</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateScreen({ rotation: screen.rotation === 0 ? 180 : 0 })}
+              className="flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition-colors"
+            >
+              <RotateCw className="h-3 w-3" />
+              <span>{screen.rotation}°</span>
+            </button>
+          </div>
+        )}
       </div>
 
+      {subMode === 'screensaver' ? (
+        <div className="space-y-5">
+          <div>
+            <div className="mb-2.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+              Nature Anti Burn-In Themes (Pure Black)
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+              {SCREENSAVER_LIST.map((ss) => {
+                const active = activeScreensaver === ss.id;
+                return (
+                  <button
+                    key={ss.id}
+                    type="button"
+                    onClick={() => onUpdateScreen({ screensaver: ss.id })}
+                    className={`flex flex-col items-start rounded-xl border p-3 text-left transition-all ${
+                      active
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                        : 'border-[var(--border)] bg-[var(--bg-card)] hover:border-[var(--border-strong)]'
+                    }`}
+                  >
+                    <div className="flex w-full items-center justify-between">
+                      <span className="text-[12.5px] font-semibold text-[var(--text-primary)]">{ss.name}</span>
+                      {active && <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />}
+                    </div>
+                    <span className="mt-1 text-[11px] text-[var(--text-muted)] leading-snug">{ss.desc}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--bg-card-subtle)] px-3.5 py-3">
+            <div>
+              <span className="font-mono text-[11px] font-semibold text-[var(--text-primary)]">
+                Idle Timeout
+              </span>
+              <span className="ml-2 text-[11px] text-[var(--text-muted)]">
+                Minutes of inactivity before switching to screensaver
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-card)] p-0.5 font-mono text-[10.5px]">
+              {timeoutChoices.map((m) => {
+                const active = activeTimeout === m;
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => onUpdateScreen({ sleepTimeoutMin: m })}
+                    className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                      active
+                        ? 'bg-[var(--accent)] text-white'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {m === 0 ? 'Off' : `${m}m`}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
       {/* Template grid */}
       <div>
         <div className="mb-2.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
@@ -266,6 +374,8 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
           )}
         </div>
       </div>
+        </>
+      )}
 
       {/* Actions */}
       <div className="space-y-3 border-t border-[var(--border)] pt-5">
@@ -318,7 +428,7 @@ export const DisplayStudioPanel: React.FC<DisplayStudioPanelProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <p className="flex-1 min-w-[220px] text-[11px] text-[var(--text-muted)]">
-            <strong className="text-[var(--text-secondary)]">Stream to O3C</strong> pushes live frames while connected. <strong className="text-[var(--text-secondary)]">Save to Flash</strong> uploads your custom image/template (or native 60 FPS Bongo Cat / Travel Bars / Clock) permanently into O3C flash so it stays unplugged.
+            <strong className="text-[var(--text-secondary)]">Stream to O3C</strong> previews the active screen live. <strong className="text-[var(--text-secondary)]">Save to Flash</strong> writes both your animated/live Main Screen and nature Screensaver permanently to O3C flash.
           </p>
           <div className="flex items-center gap-1.5 shrink-0">
             <button
